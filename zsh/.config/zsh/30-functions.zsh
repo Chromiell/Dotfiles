@@ -319,9 +319,11 @@ ftext() {
         echo "Options:"
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
+        echo "  --sudo       Read the searched files as root."
         return 0
     fi
 
+    local use_sudo=0
     local NO_IGNORE_OPT=""
     local COLOR_OPT="--color=always"
     local -a _tmp_args=()
@@ -333,6 +335,10 @@ ftext() {
                 ;;
             --no-color)
                 COLOR_OPT="--color=never"
+                shift
+                ;;
+            --sudo)
+                use_sudo=1
                 shift
                 ;;
             *)
@@ -348,13 +354,22 @@ ftext() {
         return 1
     fi
 
+    local -a run_as
+    if ((use_sudo)); then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "Error: --sudo requires sudo, which is not installed." >&2
+            return 1
+        fi
+        run_as=(sudo)
+    fi
+
     local target_dir="."
     if [[ -n "$2" ]]; then
         if [[ -f "$2" ]]; then
             case "${_PAGER_PROG}" in
-                batcat) command -v rg >/dev/null 2>&1 && rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | batcat --style=plain || grep -iIHn ${COLOR_OPT} -- "$1" "$2" | batcat --style=plain ;;
-                bat) command -v rg >/dev/null 2>&1 && rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | bat --style=plain || grep -iIHn ${COLOR_OPT} -- "$1" "$2" | bat --style=plain ;;
-                *) command -v rg >/dev/null 2>&1 && rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | less || grep -iIHn ${COLOR_OPT} -- "$1" "$2" | less ;;
+                batcat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | batcat --style=plain || "${run_as[@]}" grep -iIHn ${COLOR_OPT} -- "$1" "$2" | batcat --style=plain ;;
+                bat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | bat --style=plain || "${run_as[@]}" grep -iIHn ${COLOR_OPT} -- "$1" "$2" | bat --style=plain ;;
+                *) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | less || "${run_as[@]}" grep -iIHn ${COLOR_OPT} -- "$1" "$2" | less ;;
             esac
             return $?
         elif [[ -d "$2" ]]; then
@@ -368,23 +383,23 @@ ftext() {
     case "${_PAGER_PROG}" in
         batcat)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | batcat --style=plain || find "$target_dir" -maxdepth 1 -type f -print0 | xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | batcat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | batcat --style=plain
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | batcat --style=plain || find "$target_dir" -maxdepth 1 -type f -print0 | xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | batcat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | batcat --style=plain
             fi
             ;;
         bat)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | bat --style=plain || find "$target_dir" -maxdepth 1 -type f -print0 | xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | bat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | bat --style=plain
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | bat --style=plain || find "$target_dir" -maxdepth 1 -type f -print0 | xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | bat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | bat --style=plain
             fi
             ;;
         *)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | less || find "$target_dir" -maxdepth 1 -type f -print0 | xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | less
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | less
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | less || find "$target_dir" -maxdepth 1 -type f -print0 | xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | less
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | less
             fi
             ;;
     esac
@@ -400,9 +415,11 @@ frtext() {
         echo "Options:"
         echo "  --no-ignore  Include files normally ignored by ripgrep."
         echo "  --no-color   Disable colored search output."
+        echo "  --sudo       Read the searched files as root."
         return 0
     fi
 
+    local use_sudo=0
     local NO_IGNORE_OPT=""
     local COLOR_OPT="--color=always"
     local -a _tmp_args=()
@@ -414,6 +431,10 @@ frtext() {
                 ;;
             --no-color)
                 COLOR_OPT="--color=never"
+                shift
+                ;;
+            --sudo)
+                use_sudo=1
                 shift
                 ;;
             *)
@@ -429,6 +450,15 @@ frtext() {
         return 1
     fi
 
+    local -a run_as
+    if ((use_sudo)); then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "Error: --sudo requires sudo, which is not installed." >&2
+            return 1
+        fi
+        run_as=(sudo)
+    fi
+
     local target_dir="."
     if [[ -n "$2" ]]; then
         if [[ ! -d "$2" ]]; then
@@ -439,9 +469,9 @@ frtext() {
     fi
 
     case "${_PAGER_PROG}" in
-        batcat) command -v rg >/dev/null 2>&1 && rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | batcat --style=plain || grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | batcat --style=plain ;;
-        bat) command -v rg >/dev/null 2>&1 && rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | bat --style=plain || grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | bat --style=plain ;;
-        *) command -v rg >/dev/null 2>&1 && rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | less || grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | less ;;
+        batcat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | batcat --style=plain || "${run_as[@]}" grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | batcat --style=plain ;;
+        bat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | bat --style=plain || "${run_as[@]}" grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | bat --style=plain ;;
+        *) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | less || "${run_as[@]}" grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | less ;;
     esac
 }
 
@@ -455,10 +485,12 @@ ffile() {
         echo "Options:"
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
+        echo "  --sudo       Read the searched files as root."
         echo "  -d           Search directories instead of files."
         return 0
     fi
 
+    local use_sudo=0
     local NO_IGNORE_OPT=""
     local COLOR_OPT="--color=always"
     local -a FD_TYPE_OPT
@@ -472,6 +504,10 @@ ffile() {
                 ;;
             --no-color)
                 COLOR_OPT="--color=never"
+                shift
+                ;;
+            --sudo)
+                use_sudo=1
                 shift
                 ;;
             -d)
@@ -492,6 +528,15 @@ ffile() {
         return 1
     fi
 
+    local -a run_as
+    if ((use_sudo)); then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "Error: --sudo requires sudo, which is not installed." >&2
+            return 1
+        fi
+        run_as=(sudo)
+    fi
+
     local target_dir="."
     if [[ -n "$2" ]]; then
         if [[ ! -d "$2" ]]; then
@@ -504,23 +549,23 @@ ffile() {
     case "${_PAGER_PROG}" in
         batcat)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain || find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain || find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain
             fi
             ;;
         bat)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain || find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain || find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain
             fi
             ;;
         *)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less || find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less || find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less
             fi
             ;;
     esac
@@ -536,10 +581,12 @@ frfile() {
         echo "Options:"
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
+        echo "  --sudo       Read the searched files as root."
         echo "  -d           Search directories instead of files."
         return 0
     fi
 
+    local use_sudo=0
     local NO_IGNORE_OPT=""
     local COLOR_OPT="--color=always"
     local -a FD_TYPE_OPT
@@ -553,6 +600,10 @@ frfile() {
                 ;;
             --no-color)
                 COLOR_OPT="--color=never"
+                shift
+                ;;
+            --sudo)
+                use_sudo=1
                 shift
                 ;;
             -d)
@@ -573,6 +624,15 @@ frfile() {
         return 1
     fi
 
+    local -a run_as
+    if ((use_sudo)); then
+        if ! command -v sudo >/dev/null 2>&1; then
+            echo "Error: --sudo requires sudo, which is not installed." >&2
+            return 1
+        fi
+        run_as=(sudo)
+    fi
+
     local target_dir="."
     if [[ -n "$2" ]]; then
         if [[ ! -d "$2" ]]; then
@@ -585,23 +645,23 @@ frfile() {
     case "${_PAGER_PROG}" in
         batcat)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain || find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain || find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain
             fi
             ;;
         bat)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain || find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain || find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain
             fi
             ;;
         *)
             if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less || find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less
             else
-                [[ -n "${_FD_PROG}" ]] && "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less || find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less
+                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less
             fi
             ;;
     esac
