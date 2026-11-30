@@ -200,6 +200,7 @@
             // needs to share one connection across workspaces.
             "browse": {
                 "type": "local",
+                "disabled": true,
                 "command": [
                     "browse",
                     "mcp",
