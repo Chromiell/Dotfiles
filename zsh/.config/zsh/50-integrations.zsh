@@ -7,8 +7,10 @@ if (( $+commands[fzf] )); then
     # `zle menu-select`; invoked that way, zsh-autocomplete keeps the previous
     # completion list, so after accepting a directory the menu lists its parent
     # again instead of its contents. Bind Tab straight to menu-select again so
-    # each completion starts fresh. This supersedes fzf's `**` Tab trigger; bind
-    # `fzf-completion` to another key if you still want it.
+    # fzf's `**` trigger cannot wrap completion (10-plugins.zsh enables
+    # insert-unambiguous to make the next Tab descend into the directory).
+    # This supersedes fzf's `**` Tab trigger; bind `fzf-completion` to another
+    # key if you still want it.
     bindkey '^I' menu-select
     bindkey "$terminfo[kcbt]" menu-select
 fi

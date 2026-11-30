@@ -117,6 +117,11 @@ fi
 # Load terminal capability names before using the $terminfo parameter.
 zmodload zsh/terminfo
 
+# Insert the unambiguous part of the completion on the first Tab. For a uniquely
+# matched directory this adds its trailing slash, so the next Tab starts a fresh
+# completion inside it instead of re-offering the directory just completed.
+zstyle ':autocomplete:menu-select:*' insert-unambiguous yes
+
 # Make the completion menu available on Tab and Shift-Tab.
 bindkey '^I' menu-select
 bindkey "$terminfo[kcbt]" menu-select
