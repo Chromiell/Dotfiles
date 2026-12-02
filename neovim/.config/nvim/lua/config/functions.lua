@@ -95,6 +95,30 @@ function M.trim_whitespace_selection()
     print("Trailing whitespace trimmed in selection!")
 end
 
+--- Copy the current line number to the `+` register.
+function M.copy_line_number()
+    local line = vim.fn.line(".")
+    vim.fn.setreg("+", tostring(line))
+    vim.notify("Copied: " .. line)
+end
+
+--- Copy the visual selection's line range to the `+` register as
+--- `<first>:<last>`. A one-line selection copies just the line number.
+function M.copy_line_number_range()
+    -- Exit visual mode so the '< and '> marks are up to date
+    vim.cmd("normal! \27")
+
+    local first = vim.fn.line("'<")
+    local last = vim.fn.line("'>")
+    if first > last then
+        first, last = last, first
+    end
+
+    local text = first == last and tostring(first) or (first .. ":" .. last)
+    vim.fn.setreg("+", text)
+    vim.notify("Copied: " .. text)
+end
+
 function M.delete_all_marks()
     -- Delete local marks (a-z) across all loaded buffers
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do

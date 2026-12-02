@@ -15,6 +15,10 @@ vim.keymap.set("n", "<leader>fl", fn.set_buffer_filetype, { desc = "Filetype: Se
 vim.keymap.set("n", "<leader>ct", fn.trim_whitespace_file, { desc = "Trim Trailing Whitespace (Whole File)" })
 vim.keymap.set("v", "<leader>ct", fn.trim_whitespace_selection, { desc = "Trim Trailing Whitespace (Selection)" })
 
+-- Line Numbers
+vim.keymap.set("n", "<leader>cn", fn.copy_line_number, { desc = "Copy Line Number" })
+vim.keymap.set("v", "<leader>cn", fn.copy_line_number_range, { desc = "Copy Line Number Range (first:last)" })
+
 -- Indentation (stays in visual mode after indenting)
 vim.keymap.set("n", "<Tab>", ">>", { desc = "Indent line" })
 vim.keymap.set("n", "<S-Tab>", "<<", { desc = "Dedent line" })
