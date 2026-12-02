@@ -763,14 +763,16 @@ local function studly(word)
     )
 end
 
--- True when `path` declares a method named `needle`.
+-- True when `path` declares a method named `needle` (a mere mention in a
+-- docblock or a call does not count).
 local function file_matches(path, needle)
     local ok, lines = pcall(vim.fn.readfile, path)
     if not ok then
         return false
     end
+    local pattern = "function%s+" .. vim.pesc(needle) .. "%s*%("
     for _, text in ipairs(lines) do
-        if text:find("function", 1, true) and text:find(needle, 1, true) then
+        if text:find(pattern) then
             return true
         end
     end
@@ -784,8 +786,9 @@ local function open_at_match(path, needle)
     if line > 0 then
         vim.api.nvim_win_set_cursor(0, { line, 0 })
         vim.cmd("normal! zz")
+        return true
     end
-    return true
+    return false
 end
 
 -- Open the real model and place the cursor on the accessor implementing
@@ -863,6 +866,96 @@ local function open_magic_accessor(word)
     return open_at_match(candidates[1], needle)
 end
 
+-- Name of the `$variable` whose method is being called at the cursor:
+-- `$customer->representative()` returns "$customer". Chained receivers
+-- (`$customer->companies()->where()`) have no single variable, so return nil.
+-- @return string|nil
+local function receiver_variable()
+    local line = vim.api.nvim_get_current_line()
+    local cursor = vim.api.nvim_win_get_cursor(0)[2]
+    local init = 1
+    while true do
+        local start, finish = line:find("[%$]?[%w_]+", init)
+        if not start then
+            return nil
+        end
+        if cursor >= start - 1 and cursor <= finish then
+            return line:sub(1, start - 1):match("([%$][%w_]+)%s*%->%s*$")
+        end
+        init = finish + 1
+    end
+end
+
+-- Class of a `$variable`, read from the current buffer without booting PHP.
+-- Intelephense loses the type of variables assigned from magic Eloquent
+-- statics (`$customer = Customer::where(...)->first()`), so relation calls on
+-- them resolve to nothing. Recover the class from an explicit `@var`, a typed
+-- parameter/property, or the nearest earlier `$var = new Class` /
+-- `$var = Class::` assignment.
+-- @return string|nil
+local function receiver_class(variable)
+    if not variable or not variable:find("^%$") then
+        return nil
+    end
+
+    local var = vim.pesc(variable:sub(2))
+    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    local cursor = vim.api.nvim_win_get_cursor(0)[1]
+
+    for i = cursor, 1, -1 do
+        local class = lines[i]:match("%$" .. var .. "%s*=%s*new%s+([%u][%w_\\]*)")
+            or lines[i]:match("%$" .. var .. "%s*=%s*([%u][%w_\\]*)%s*::")
+        if class then
+            return class
+        end
+    end
+
+    for _, text in ipairs(lines) do
+        local class = text:match("@var%s+([%u][%w_\\]*)%s+%$" .. var .. "%f[%W]")
+            or text:match("([%u][%w_\\]*)%s+%$" .. var .. "%f[%W]")
+        if class then
+            return class
+        end
+    end
+
+    for _, text in ipairs(lines) do
+        local class = text:match("%$" .. var .. "%s*=%s*new%s+([%u][%w_\\]*)")
+            or text:match("%$" .. var .. "%s*=%s*([%u][%w_\\]*)%s*::")
+        if class then
+            return class
+        end
+    end
+    return nil
+end
+
+-- Intelephense cannot follow a method call when it loses the type of the
+-- receiver (`$customer` above). Open the declaration on the receiver's class;
+-- when no class can be inferred, accept the only declaration in `app/`.
+-- Returns true when the cursor was moved.
+local function open_receiver_method(word)
+    if word == "" or word:find("^%u") or word:find("\\") then
+        return false
+    end
+
+    local class = receiver_class(receiver_variable())
+    local path = class and model_file(class)
+    if path and file_matches(path, word) then
+        return open_at_match(path, word)
+    end
+
+    local root = vim.fs.root(0, { "composer.json", ".git" }) or vim.fn.getcwd()
+    local candidates = {}
+    for _, candidate in ipairs(vim.fn.glob(root .. "/app/**/*.php", false, true)) do
+        if file_matches(candidate, word) then
+            candidates[#candidates + 1] = candidate
+        end
+    end
+    if #candidates ~= 1 then
+        return false
+    end
+    return open_at_match(candidates[1], word)
+end
+
 -- Given a definition the LSP resolved inside a generated `_ide_helper` file,
 -- open the code that really defines the symbol. Macro/facade stubs are resolved
 -- through ide-helper's own `@see` hint; model stubs (`_ide_helper_models.php`)
@@ -917,8 +1010,12 @@ function M.goto_definition()
     local def = first_definition_location()
     if not def then
         -- Fall back to the model accessor for magic attributes the LSP cannot
-        -- resolve through a chained receiver.
+        -- resolve through a chained receiver, then to the method's receiver
+        -- class when an Eloquent static erased the variable's type.
         if open_magic_accessor(word) then
+            return
+        end
+        if open_receiver_method(word) then
             return
         end
         if word ~= "" then
