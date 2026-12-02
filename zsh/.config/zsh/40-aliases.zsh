@@ -23,9 +23,6 @@ if (( $+commands[dircolors] )); then
     zstyle ':completion:*:*:kill:*:processes' list-colors '=(#b) #([0-9]#)*=0=01;31'
 fi
 
-# Use ripgrep to highlight colors
-alias hl='rg --passthru --color=always'
-
 # Use fastfetch with a custom config file.
 alias fastfetch="fastfetch -c ~/.config/fastfetch/fastfetch.jsonc"
 

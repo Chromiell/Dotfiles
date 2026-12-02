@@ -309,6 +309,81 @@ compress() {
     esac
 }
 
+# Highlight a pattern with ripgrep, optionally choosing the match color.
+hl() {
+    local -a colors=(black red green yellow blue magenta cyan white orange purple)
+    local -A color_codes=(
+        black black
+        red red
+        green green
+        yellow yellow
+        blue blue
+        magenta magenta
+        cyan cyan
+        white white
+        orange 214
+        purple 141
+    )
+
+    if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+        echo "Usage: hl [rg options] <pattern> [color] [file_or_dir...]"
+        echo "       hl --help"
+        echo ""
+        echo "Print every input line, highlighting matches of <pattern> with ripgrep."
+        echo "The optional color argument picks the match color:"
+        echo "  ${colors[*]}"
+        echo "Matches use ripgrep's own color when it is omitted."
+        echo ""
+        echo "Examples:"
+        echo "  cat app.log | hl error red"
+        echo "  hl TODO cyan src/"
+        return 0
+    fi
+
+    local -a rg_opts=() args=()
+    local parse_color=1
+    while (( $# > 0 )); do
+        case "$1" in
+            --)
+                shift
+                args+=("$@")
+                parse_color=0
+                break
+                ;;
+            -*)
+                rg_opts+=("$1")
+                shift
+                ;;
+            *)
+                args+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if (( ${#args} == 0 )); then
+        echo "Usage: hl [rg options] <pattern> [color] [file_or_dir...]" >&2
+        return 2
+    fi
+
+    local pattern="${args[1]}"
+    local -a targets=("${args[@]:1}")
+    local color=""
+
+    # A known color name in the second positional slot selects the color.
+    if (( parse_color && ${#targets} > 0 )) && [[ -n "${color_codes[${targets[1]}]:-}" ]]; then
+        color="${targets[1]}"
+        targets=("${targets[@]:1}")
+    fi
+
+    local -a color_opt=()
+    if [[ -n "$color" ]]; then
+        color_opt=(--colors "match:fg:${color_codes[$color]}")
+    fi
+
+    command rg --passthru --color=always "${color_opt[@]}" "${rg_opts[@]}" -- "$pattern" "${targets[@]}"
+}
+
 # Search files in the current directory or specified path for a text pattern.
 ftext() {
     if [[ "$1" == "-h" || "$1" == "--help" ]]; then
