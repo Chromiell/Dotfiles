@@ -248,21 +248,21 @@ function! s:ApplyTokyoNightHighlights() abort
     highlight DiffText          guibg=#394b70 guifg=NONE gui=bold ctermbg=60
     highlight DiffDelete        guibg=#3f2d3d guifg=#ff757f ctermbg=52 ctermfg=204
 
-    " Statusline Mode & Powerline Transition Colors
+    " Statusline Mode Pills
     highlight StatModeNorm      guibg=#82aaff guifg=#1e2030 gui=bold ctermbg=111 ctermfg=234 cterm=bold
     highlight StatModeIns       guibg=#c3e88d guifg=#1e2030 gui=bold ctermbg=150 ctermfg=234 cterm=bold
     highlight StatModeVis       guibg=#c099ff guifg=#1e2030 gui=bold ctermbg=141 ctermfg=234 cterm=bold
     highlight StatModeRep       guibg=#ff757f guifg=#1e2030 gui=bold ctermbg=204 ctermfg=234 cterm=bold
     highlight StatModeCmd       guibg=#ffc777 guifg=#1e2030 gui=bold ctermbg=215 ctermfg=234 cterm=bold
 
-    " Powerline Transitions: Mode -> Git (#2f334d)
-    highlight StatModeNormGit   guifg=#82aaff guibg=#2f334d ctermfg=111 ctermbg=236
-    highlight StatModeInsGit    guifg=#c3e88d guibg=#2f334d ctermfg=150 ctermbg=236
-    highlight StatModeVisGit    guifg=#c099ff guibg=#2f334d ctermfg=141 ctermbg=236
-    highlight StatModeRepGit    guifg=#ff757f guibg=#2f334d ctermfg=204 ctermbg=236
-    highlight StatModeCmdGit    guifg=#ffc777 guibg=#2f334d ctermfg=215 ctermbg=236
+    " Branch text: mode-coloured on the flat statusline background
+    highlight StatModeNormGit   guifg=#82aaff guibg=#1e2030 ctermfg=111 ctermbg=234
+    highlight StatModeInsGit    guifg=#c3e88d guibg=#1e2030 ctermfg=150 ctermbg=234
+    highlight StatModeVisGit    guifg=#c099ff guibg=#1e2030 ctermfg=141 ctermbg=234
+    highlight StatModeRepGit    guifg=#ff757f guibg=#1e2030 ctermfg=204 ctermbg=234
+    highlight StatModeCmdGit    guifg=#ffc777 guibg=#1e2030 ctermfg=215 ctermbg=234
 
-    " Powerline Transitions: Mode -> File (#1e2030) [Fallback when not in a Git repo]
+    " Mode Pill Caps: mode colour on the statusline background
     highlight StatModeNormFile  guifg=#82aaff guibg=#1e2030 ctermfg=111 ctermbg=234
     highlight StatModeInsFile   guifg=#c3e88d guibg=#1e2030 ctermfg=150 ctermbg=234
     highlight StatModeVisFile   guifg=#c099ff guibg=#1e2030 ctermfg=141 ctermbg=234
@@ -270,14 +270,10 @@ function! s:ApplyTokyoNightHighlights() abort
     highlight StatModeCmdFile   guifg=#ffc777 guibg=#1e2030 ctermfg=215 ctermbg=234
 
     " Git Statusline Segment
-    highlight StatGit           guibg=#2f334d guifg=#82aaff gui=bold ctermbg=236 ctermfg=111 cterm=bold
-    highlight StatGitDirty      guibg=#2f334d guifg=#ff9e64 gui=bold ctermbg=236 ctermfg=215 cterm=bold
-    highlight StatGitFile       guifg=#2f334d guibg=#1e2030 ctermfg=236 ctermbg=234
+    highlight StatGitDirty      guibg=#1e2030 guifg=#ff9e64 gui=bold ctermbg=234 ctermfg=215 cterm=bold
 
-    " File & Position Statusline Highlights
+    " File Statusline Highlights
     highlight StatFile          guibg=#1e2030 guifg=#c8d3f5 ctermbg=234 ctermfg=253
-    highlight StatEnc           guibg=#2f334d guifg=#82aaff ctermbg=236 ctermfg=111
-    highlight StatPos           guibg=#82aaff guifg=#1e2030 gui=bold ctermbg=111 ctermfg=234 cterm=bold
 
     " Quickfix Syntax Highlighting
     highlight qfFileName    guifg=#82aaff gui=bold ctermfg=111 cterm=bold
@@ -328,7 +324,7 @@ endfunction
 call s:ApplyTokyoNightHighlights()
 
 " ============================================================================
-" 6. LUALINE-STYLE STATUSLINE (with Git status & dynamic mode indicators)
+" 6. LUALINE-STYLE STATUSLINE (compact mode pill, Git branch, position pill)
 " ============================================================================
 function! s:GetModeHL() abort
     let l:m = mode()
@@ -341,14 +337,14 @@ function! s:GetModeHL() abort
     return 'Norm'
 endfunction
 
-function! s:GetModeLabel() abort
+function! s:GetModeChar() abort
     let l:m = mode()
-    if l:m ==# 'i'          | return ' INSERT '
-    elseif l:m ==# 'v' || l:m ==# 'V' || l:m ==# "\<C-v>" | return ' VISUAL '
-    elseif l:m ==# 'R' || l:m ==# 'Rv'                     | return ' REPLACE '
-    elseif l:m ==# 'c'      | return ' COMMAND '
+    if l:m ==# 'i'          | return 'I'
+    elseif l:m ==# 'v' || l:m ==# 'V' || l:m ==# "\<C-v>" | return 'V'
+    elseif l:m ==# 'R' || l:m ==# 'Rv'                     | return 'R'
+    elseif l:m ==# 'c'      | return 'C'
     endif
-    return ' NORMAL '
+    return 'N'
 endfunction
 
 " Cache Git status and Mime type only on buffer events (never on keypresses)
@@ -391,10 +387,10 @@ function! RenderStatusLine() abort
     let l:win_w  = winwidth(0)
     let l:use_pl = get(g:, 'statusline_powerline', 1)
 
-    " Define powerline vs ASCII separators
-    let l:sep_l     = l:use_pl ? '' : ''
-    let l:sep_r     = l:use_pl ? '' : ''
+    " Define powerline glyphs and rounded pill caps
     let l:sub_l     = l:use_pl ? '' : ''
+    let l:cap_l     = l:use_pl ? '' : ''
+    let l:cap_r     = l:use_pl ? '' : ''
     let l:branch_ic = l:use_pl ? ' ' : 'Git:'
     let l:dirty_ic  = l:use_pl ? ' ' : '*'
 
@@ -407,8 +403,8 @@ function! RenderStatusLine() abort
     let l:hl_git = 'StatMode' . l:hl . 'Git'
 
     " Calculate estimated width of each component
-    let l:w_mode   = strdisplaywidth(s:GetModeLabel()) + 2
-    let l:w_pos    = 14
+    let l:w_mode   = strdisplaywidth(s:GetModeChar()) + 2 + (l:use_pl ? 2 : 0)
+    let l:w_pos    = 14 + (l:use_pl ? 2 : 0)
     let l:w_branch = empty(l:branch) ? 0 : strdisplaywidth(l:branch) + (l:use_pl ? 5 : 7)
     let l:w_cnt    = (l:cnt > 0) ? strdisplaywidth(string(l:cnt)) + 4 : 0
 
@@ -440,49 +436,41 @@ function! RenderStatusLine() abort
     if l:total_w > l:win_w && l:show_branch | let l:show_branch = 0 | let l:total_w -= l:w_branch | endif
 
     " --- Build Left Statusline ---
-    " Mode Block
-    let l:res = '%#StatMode' . l:hl . '#' . s:GetModeLabel()
+    " Compact mode pill: a single letter with rounded caps on the flat bar.
+    let l:res = '%#StatMode' . l:hl . 'File#' . l:cap_l
+    let l:res .= '%#StatMode' . l:hl . '# ' . s:GetModeChar() . ' '
+    let l:res .= '%#StatMode' . l:hl . 'File#' . l:cap_r
 
     if l:show_branch
-        " Transition: Mode -> Git
-        let l:res .= '%#' . l:hl_git . '#' . l:sep_l
-        " Git Branch Text matches current mode color
-        let l:res .= '%#' . l:hl_git . '# ' . l:branch_ic . l:branch . ' '
+        " Branch stays immediately after the mode, drawn in the mode colour.
+        let l:res .= '%#' . l:hl_git . '# ' . l:branch_ic . l:branch
         if l:show_cnt
-            let l:res .= '%#' . l:hl_git . '#' . l:sub_l . ' %#StatGitDirty#' . l:dirty_ic . l:cnt . ' '
+            let l:res .= '%#' . l:hl_git . '# ' . l:sub_l . ' %#StatGitDirty#' . l:dirty_ic . l:cnt
         endif
-        " Transition: Git -> File
-        let l:res .= '%#StatGitFile#' . l:sep_l
-    else
-        " Transition: Mode -> File (No Git)
-        let l:res .= '%#StatMode' . l:hl . 'File#' . l:sep_l
+        let l:res .= ' '
     endif
 
     if l:show_file
-        let l:res .= '%#StatFile# %f %m%r%h%w'
+        let l:res .= '%#StatFile# %f %m%r%h%w '
     endif
 
     let l:res .= '%='
 
     " --- Build Right Statusline ---
     if l:show_enc
-        " Transition: File -> Encoding
-        let l:res .= '%#StatGitFile#' . l:sep_r
-        " Encoding/Format Text matches current mode color
         if !empty(l:mime)
-            let l:res .= '%#' . l:hl_git . '# ' . l:mime . ' [' . &fileformat . '] %Y '
+            let l:res .= '%#StatFile# ' . l:mime . ' [' . &fileformat . '] %Y '
         else
-            let l:res .= '%#' . l:hl_git . '# [' . &fileformat . '] %Y '
+            let l:res .= '%#StatFile# [' . &fileformat . '] %Y '
         endif
-        " Transition: Encoding -> Position
-        let l:res .= '%#' . l:hl_git . '#' . l:sep_r
-    else
-        " Transition: File -> Position (No Enc)
-        let l:res .= '%#StatMode' . l:hl . 'File#' . l:sep_r
     endif
 
-    " Position Block
-    let l:res .= '%#StatMode' . l:hl . '# %l:%c %P '
+    " Position pill: rounded caps and the active mode colour, mirroring the
+    " mode pill on the left.
+    let l:mode_pill = 'StatMode' . l:hl
+    let l:res .= '%#' . l:mode_pill . 'File#' . l:cap_l
+    let l:res .= '%#' . l:mode_pill . '# %l:%c %P '
+    let l:res .= '%#' . l:mode_pill . 'File#' . l:cap_r
     return l:res
 endfunction
 
