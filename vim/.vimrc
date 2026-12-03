@@ -255,12 +255,12 @@ function! s:ApplyTokyoNightHighlights() abort
     highlight StatModeRep       guibg=#ff757f guifg=#1e2030 gui=bold ctermbg=204 ctermfg=234 cterm=bold
     highlight StatModeCmd       guibg=#ffc777 guifg=#1e2030 gui=bold ctermbg=215 ctermfg=234 cterm=bold
 
-    " Branch text: mode-coloured on the flat statusline background
-    highlight StatModeNormGit   guifg=#82aaff guibg=#1e2030 ctermfg=111 ctermbg=234
-    highlight StatModeInsGit    guifg=#c3e88d guibg=#1e2030 ctermfg=150 ctermbg=234
-    highlight StatModeVisGit    guifg=#c099ff guibg=#1e2030 ctermfg=141 ctermbg=234
-    highlight StatModeRepGit    guifg=#ff757f guibg=#1e2030 ctermfg=204 ctermbg=234
-    highlight StatModeCmdGit    guifg=#ffc777 guibg=#1e2030 ctermfg=215 ctermbg=234
+    " Branch block: mode-coloured text on the darker block background
+    highlight StatModeNormGit   guifg=#82aaff guibg=#3b4261 ctermfg=111 ctermbg=237
+    highlight StatModeInsGit    guifg=#c3e88d guibg=#3b4261 ctermfg=150 ctermbg=237
+    highlight StatModeVisGit    guifg=#c099ff guibg=#3b4261 ctermfg=141 ctermbg=237
+    highlight StatModeRepGit    guifg=#ff757f guibg=#3b4261 ctermfg=204 ctermbg=237
+    highlight StatModeCmdGit    guifg=#ffc777 guibg=#3b4261 ctermfg=215 ctermbg=237
 
     " Mode Pill Caps: mode colour on the statusline background
     highlight StatModeNormFile  guifg=#82aaff guibg=#1e2030 ctermfg=111 ctermbg=234
@@ -270,7 +270,8 @@ function! s:ApplyTokyoNightHighlights() abort
     highlight StatModeCmdFile   guifg=#ffc777 guibg=#1e2030 ctermfg=215 ctermbg=234
 
     " Git Statusline Segment
-    highlight StatGitDirty      guibg=#1e2030 guifg=#ff9e64 gui=bold ctermbg=234 ctermfg=215 cterm=bold
+    highlight StatGitDirty      guibg=#3b4261 guifg=#ff9e64 gui=bold ctermbg=237 ctermfg=215 cterm=bold
+    highlight StatGitCap        guibg=#1e2030 guifg=#3b4261 ctermbg=234 ctermfg=237
 
     " File Statusline Highlights
     highlight StatFile          guibg=#1e2030 guifg=#c8d3f5 ctermbg=234 ctermfg=253
@@ -388,7 +389,6 @@ function! RenderStatusLine() abort
     let l:use_pl = get(g:, 'statusline_powerline', 1)
 
     " Define powerline glyphs and rounded pill caps
-    let l:sub_l     = l:use_pl ? '' : ''
     let l:cap_l     = l:use_pl ? '' : ''
     let l:cap_r     = l:use_pl ? '' : ''
     let l:branch_ic = l:use_pl ? ' ' : 'Git:'
@@ -399,7 +399,7 @@ function! RenderStatusLine() abort
     let l:cnt    = get(b:, 'git_cnt_cache', 0)
     let l:mime   = get(b:, 'file_mime_cache', '')
 
-    " Dynamic highlight group combining Mode FG color with Git BG (#2f334d)
+    " Dynamic highlight group combining the mode colour with the branch block BG (#3b4261)
     let l:hl_git = 'StatMode' . l:hl . 'Git'
 
     " Calculate estimated width of each component
@@ -439,15 +439,18 @@ function! RenderStatusLine() abort
     " Compact mode pill: a single letter with rounded caps on the flat bar.
     let l:res = '%#StatMode' . l:hl . 'File#' . l:cap_l
     let l:res .= '%#StatMode' . l:hl . '# ' . s:GetModeChar() . ' '
-    let l:res .= '%#StatMode' . l:hl . 'File#' . l:cap_r
 
     if l:show_branch
-        " Branch stays immediately after the mode, drawn in the mode colour.
+        " The mode pill's right cap melds directly into the darker branch
+        " block, then the block closes back into the flat bar.
+        let l:res .= '%#' . l:hl_git . '#' . l:cap_r
         let l:res .= '%#' . l:hl_git . '# ' . l:branch_ic . l:branch
         if l:show_cnt
-            let l:res .= '%#' . l:hl_git . '# ' . l:sub_l . ' %#StatGitDirty#' . l:dirty_ic . l:cnt
+            let l:res .= '%#' . l:hl_git . '# %#StatGitDirty#' . l:dirty_ic . l:cnt
         endif
-        let l:res .= ' '
+        let l:res .= ' %#StatGitCap#' . l:cap_r
+    else
+        let l:res .= '%#StatMode' . l:hl . 'File#' . l:cap_r
     endif
 
     if l:show_file
