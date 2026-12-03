@@ -324,12 +324,26 @@ hl() {
         orange 214
         purple 141
     )
+    # GNU grep takes SGR sequences in GREP_COLORS instead of color names.
+    local -A grep_color_codes=(
+        black 30
+        red 31
+        green 32
+        yellow 33
+        blue 34
+        magenta 35
+        cyan 36
+        white 37
+        orange '38;5;214'
+        purple '38;5;141'
+    )
 
     if [[ "$1" == "-h" || "$1" == "--help" ]]; then
         echo "Usage: hl [rg options] <pattern> [color] [file_or_dir...]"
         echo "       hl --help"
         echo ""
         echo "Print every input line, highlighting matches of <pattern> with ripgrep."
+        echo "Without ripgrep, GNU grep is used instead (with fewer options supported)."
         echo "The optional color argument picks the match color:"
         echo "  ${colors[*]}"
         echo "Matches use ripgrep's own color when it is omitted."
@@ -379,6 +393,53 @@ hl() {
     local -a color_opt=()
     if [[ -n "$color" ]]; then
         color_opt=(--colors "match:fg:${color_codes[$color]}")
+    fi
+
+    # Fall back to GNU grep when ripgrep is not on PATH. grep has no
+    # --passthru, so an extra empty pattern (-e '') matches every line and
+    # only the real pattern is highlighted. Options with a direct grep
+    # counterpart are translated; rg-only options are ignored with a warning.
+    if ! whence -p rg >/dev/null 2>&1; then
+        local -a grep_opts=(--color=always -I)
+        local -a grep_unsupported=()
+        local grep_fixed=0 opt target
+        for opt in "${rg_opts[@]}"; do
+            case "$opt" in
+                -i | --ignore-case | -w | --word-regexp | -n | --line-number | \
+                    -H | --with-filename | -h | --no-filename | -s | --no-messages | \
+                    -a | --text)
+                    grep_opts+=("$opt")
+                    ;;
+                -F | --fixed-strings) grep_fixed=1 ;;
+                *) grep_unsupported+=("$opt") ;;
+            esac
+        done
+
+        # grep only recurses with -r; ripgrep recurses by default.
+        for target in "${targets[@]}"; do
+            if [[ -d "$target" ]]; then
+                grep_opts+=(-r)
+                break
+            fi
+        done
+
+        local -a grep_patterns=()
+        if (( grep_fixed )); then
+            grep_patterns=(-F -e "$pattern" -e "")
+        else
+            grep_patterns=(-E -e "$pattern" -e "")
+        fi
+
+        if (( ${#grep_unsupported} )); then
+            print -u2 "hl: grep fallback ignores unsupported option(s): ${grep_unsupported[*]}"
+        fi
+
+        if [[ -n "$color" ]]; then
+            GREP_COLORS="mt=${grep_color_codes[$color]}" command grep "${grep_opts[@]}" "${grep_patterns[@]}" -- "${targets[@]}"
+        else
+            command grep "${grep_opts[@]}" "${grep_patterns[@]}" -- "${targets[@]}"
+        fi
+        return
     fi
 
     command rg --passthru --color=always "${color_opt[@]}" "${rg_opts[@]}" -- "$pattern" "${targets[@]}"
