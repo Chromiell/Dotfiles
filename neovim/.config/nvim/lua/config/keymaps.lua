@@ -100,3 +100,4 @@ end, { desc = "Debug: Clear All Breakpoints" })
 
 vim.keymap.set("v", "<leader>cx", fn.toggle_date_timestamp, { desc = "Toggle Date/Timestamp" })
 vim.keymap.set("n", "<leader>co", fn.toggle_hex_hsl, { desc = "Toggle Hex <-> HSL Color" })
+vim.keymap.set("v", "<leader>cu", fn.php_unserialize_selection, { desc = "PHP Unserialize -> JSON" })

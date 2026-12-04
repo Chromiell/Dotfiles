@@ -352,6 +352,366 @@ function M.toggle_hex_hsl()
     vim.notify("No Hex or HSL format found under cursor", vim.log.levels.WARN)
 end
 
+--- Decode a PHP `serialize()` payload into an ordered intermediate tree.
+--- Scalars stay plain; arrays/objects become `{ type = ..., entries = { ... } }`
+--- so key order (which Lua tables cannot preserve) survives into the JSON.
+local function php_unserialize(text)
+    local pos = 1
+    local text_length = #text
+    local refs = {}
+    local ref_id = 0
+
+    local function fail(message)
+        error(("invalid PHP serialized data at byte %d: %s"):format(pos, message), 0)
+    end
+
+    local function take(count)
+        if pos + count - 1 > text_length then
+            fail("unexpected end of input")
+        end
+        local chunk = text:sub(pos, pos + count - 1)
+        pos = pos + count
+        return chunk
+    end
+
+    local function expect(token)
+        if text:sub(pos, pos + #token - 1) ~= token then
+            fail(("expected %q"):format(token))
+        end
+        pos = pos + #token
+    end
+
+    local function read_until(token)
+        local stop = text:find(token, pos, true)
+        if not stop then
+            fail(("expected %q"):format(token))
+        end
+        local value = text:sub(pos, stop - 1)
+        pos = stop + #token
+        return value
+    end
+
+    -- PHP mangles private/protected property names with NUL bytes
+    -- (`\0Class\0name` / `\0*\0name`); expose the readable part as the JSON key.
+    local function clean_key(key)
+        if type(key) == "table" and key.type == "number" then
+            return tonumber(key.raw)
+        end
+        if type(key) == "string" then
+            -- `%z` rather than a literal NUL: Lua patterns cannot contain one.
+            return (key:gsub("^%z[^%z]*%z", ""))
+        end
+        return key
+    end
+
+    local parse_value
+
+    local function parse_entries(count)
+        local entries = {}
+        for index = 1, count do
+            local key = parse_value(true)
+            local value = parse_value()
+            entries[index] = { key = clean_key(key), value = value }
+        end
+        expect("}")
+        return entries
+    end
+
+    parse_value = function(is_key)
+        -- PHP numbers references by value only (array keys are not counted),
+        -- including the root value and pre-order for containers; mirror that so
+        -- `R`/`r` resolve to the right node.
+        local id
+        if not is_key then
+            ref_id = ref_id + 1
+            id = ref_id
+        end
+
+        local function record(value)
+            if id then
+                refs[id] = value
+            end
+            return value
+        end
+
+        local kind = text:sub(pos, pos)
+
+        if kind == "N" then
+            expect("N;")
+            return record(vim.NIL)
+        end
+
+        if kind == "b" then
+            expect("b:")
+            local raw = read_until(";")
+            if raw ~= "0" and raw ~= "1" then
+                fail("invalid boolean " .. raw)
+            end
+            return record(raw == "1")
+        end
+
+        if kind == "i" then
+            expect("i:")
+            local raw = read_until(";")
+            if not raw:match("^-?%d+$") then
+                fail("invalid integer " .. raw)
+            end
+            return record({ type = "number", raw = raw })
+        end
+
+        if kind == "d" then
+            expect("d:")
+            local raw = read_until(";")
+            if raw == "NAN" or raw == "INF" or raw == "-INF" then
+                -- JSON has no non-finite numbers; keep the marker as a string.
+                return record(raw)
+            end
+            if not tonumber(raw) then
+                fail("invalid float " .. raw)
+            end
+            return record({ type = "number", raw = raw })
+        end
+
+        if kind == "s" then
+            expect("s:")
+            local count = tonumber(read_until(':"'))
+            if not count then
+                fail("invalid string length")
+            end
+            local value = take(count)
+            expect('";')
+            return record(value)
+        end
+
+        if kind == "a" then
+            expect("a:")
+            local count = tonumber(read_until(":{"))
+            if not count then
+                fail("invalid array length")
+            end
+            local node = { type = "array", entries = {} }
+            if id then
+                refs[id] = node
+            end
+            node.entries = parse_entries(count)
+            return node
+        end
+
+        if kind == "O" then
+            expect("O:")
+            local class_length = tonumber(read_until(':"'))
+            if not class_length then
+                fail("invalid class name length")
+            end
+            local class = take(class_length)
+            expect('":')
+            local count = tonumber(read_until(":{"))
+            if not count then
+                fail("invalid object property count")
+            end
+            local node = { type = "object", class = class, entries = {} }
+            if id then
+                refs[id] = node
+            end
+            node.entries = parse_entries(count)
+            return node
+        end
+
+        if kind == "C" then
+            expect("C:")
+            local class_length = tonumber(read_until(':"'))
+            if not class_length then
+                fail("invalid class name length")
+            end
+            take(class_length)
+            expect('":')
+            local count = tonumber(read_until(":{"))
+            if not count then
+                fail("invalid payload length")
+            end
+            local payload = take(count)
+            expect("}")
+            -- Custom `Serializable` payloads are opaque; return them verbatim.
+            return record(payload)
+        end
+
+        if kind == "E" then
+            expect("E:")
+            local name_length = tonumber(read_until(':"'))
+            if not name_length then
+                fail("invalid enum name length")
+            end
+            local name = take(name_length)
+            expect('";')
+            return record((name:gsub(":", "::", 1)))
+        end
+
+        if kind == "R" or kind == "r" then
+            expect(kind .. ":")
+            local target = tonumber(read_until(";"))
+            if not target then
+                fail("invalid reference")
+            end
+            local value = refs[target]
+            if value == nil then
+                fail(("unknown reference %d"):format(target))
+            end
+            return record(value)
+        end
+
+        fail(("unsupported type %q"):format(kind))
+    end
+
+    local value = parse_value()
+    if pos <= text_length then
+        fail("trailing data")
+    end
+    return value
+end
+
+local json_escapes = {
+    ['"'] = '\\"',
+    ["\\"] = "\\\\",
+    ["\b"] = "\\b",
+    ["\f"] = "\\f",
+    ["\n"] = "\\n",
+    ["\r"] = "\\r",
+    ["\t"] = "\\t",
+}
+
+local function json_string(value)
+    local escaped = value:gsub('[%z\1-\31\\"]', function(char)
+        return json_escapes[char] or ("\\u%04x"):format(char:byte())
+    end)
+    return '"' .. escaped .. '"'
+end
+
+--- Encode the tree produced by `php_unserialize` as pretty JSON.
+local function json_encode(value)
+    local seen = {}
+    local encode
+
+    local function encode_entries(entries, as_list, depth)
+        local pad = ("  "):rep(depth + 1)
+        local parts = {}
+        for index, entry in ipairs(entries) do
+            if as_list then
+                parts[index] = pad .. encode(entry.value, depth + 1)
+            else
+                parts[index] = pad .. json_string(tostring(entry.key)) .. ": " .. encode(entry.value, depth + 1)
+            end
+        end
+        return table.concat(parts, ",\n")
+    end
+
+    encode = function(node, depth)
+        if node == vim.NIL then
+            return "null"
+        end
+
+        local node_type = type(node)
+        if node_type == "string" then
+            return json_string(node)
+        end
+        if node_type == "boolean" then
+            return node and "true" or "false"
+        end
+        if node_type == "number" then
+            return tostring(node)
+        end
+        if node_type ~= "table" then
+            return "null"
+        end
+        if node.type == "number" then
+            return node.raw
+        end
+        if node.type ~= "array" and node.type ~= "object" then
+            return "{}"
+        end
+        if seen[node] then
+            -- PHP references can form cycles, which JSON cannot express.
+            return "null"
+        end
+
+        seen[node] = true
+        local entries = node.entries
+        local result
+
+        if #entries == 0 then
+            result = node.type == "array" and "[]" or "{}"
+        else
+            local as_list = node.type == "array"
+            for index, entry in ipairs(entries) do
+                if type(entry.key) ~= "number" or entry.key ~= index - 1 then
+                    as_list = false
+                    break
+                end
+            end
+
+            local open, close = as_list and "[" or "{", as_list and "]" or "}"
+            local body = encode_entries(entries, as_list, depth)
+            result = open .. "\n" .. body .. "\n" .. ("  "):rep(depth) .. close
+        end
+
+        seen[node] = nil
+        return result
+    end
+
+    return encode(value, 0)
+end
+
+--- Convert a PHP `serialize()` string to pretty-printed JSON.
+--- Returns the JSON string, or `nil` plus an error message.
+function M.php_unserialize_to_json(text)
+    local ok, value = pcall(php_unserialize, text)
+    if not ok then
+        return nil, "PHP unserialize failed: " .. tostring(value)
+    end
+
+    local encoded_ok, json = pcall(json_encode, value)
+    if not encoded_ok then
+        return nil, "JSON encoding failed: " .. tostring(json)
+    end
+    return json
+end
+
+--- Replace the visual selection with the JSON form of a PHP serialized string.
+function M.php_unserialize_selection()
+    -- `mode()` still reports the active visual mode here; `visualmode()` only
+    -- remembers the last one and is empty until visual mode has been left once.
+    local mode = vim.fn.mode()
+    if mode ~= "v" and mode ~= "V" and mode ~= "\22" then
+        mode = "v"
+    end
+    vim.cmd("normal! \27")
+
+    local start_pos = vim.fn.getpos("'<")
+    local end_pos = vim.fn.getpos("'>")
+    local ok, region = pcall(vim.fn.getregion, start_pos, end_pos, { type = mode })
+    if not ok or not region or #region == 0 or table.concat(region, ""):match("^%s*$") then
+        vim.notify("No serialized PHP string selected", vim.log.levels.WARN)
+        return
+    end
+
+    local text = table.concat(region, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+    local json, err = M.php_unserialize_to_json(text)
+    if not json then
+        vim.notify(err, vim.log.levels.ERROR)
+        return
+    end
+
+    local start_row, start_col = start_pos[2] - 1, start_pos[3] - 1
+    local end_row, end_col = end_pos[2] - 1, end_pos[3]
+    if mode == "V" then
+        start_col = 0
+        local line = vim.api.nvim_buf_get_lines(0, end_row, end_row + 1, false)[1] or ""
+        end_col = #line
+    end
+
+    vim.api.nvim_buf_set_text(0, start_row, start_col, end_row, end_col, vim.split(json, "\n", { plain = true }))
+    vim.notify("PHP unserialize: converted selection to JSON", vim.log.levels.INFO)
+end
+
 --------------------------------------------------------------------------------
 -- 5. SPELLCHECK (CSPELL) INTEGRATION
 --------------------------------------------------------------------------------
