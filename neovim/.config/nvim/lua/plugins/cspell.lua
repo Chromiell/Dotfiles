@@ -3,7 +3,7 @@ local cspell_config = {
     import = {
         "https://cdn.jsdelivr.net/npm/@cspell/dict-it-it/cspell-ext.json",
     },
-    language = "en,it",
+    language = "en-GB,en-US,it",
     -- Note: Omitting an empty "words" array because Lua empty tables {}
     -- can sometimes encode as JSON objects instead of arrays.
     ignorePaths = { "node_modules/**", ".git/**", "vendor/**" },

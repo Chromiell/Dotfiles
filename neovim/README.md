@@ -71,7 +71,7 @@ micro /etc/php/php.ini
 Then, find the line that says `;extension=iconv` and remove the semicolon to enable the extension. Save the file and exit.
 
 > [!TIP]
-> To have spelling highlighting for English and Italian languages you need to manually install CSpell with NPM, you can install this package by exiting from the Distrobox container and installing [nvm](https://github.com/nvm-sh/nvm) in your base system, install the latest LTS version of Node and install the following package:
+> To have spelling highlighting for English (US and UK) and Italian languages you need to manually install CSpell with NPM, you can install this package by exiting from the Distrobox container and installing [nvm](https://github.com/nvm-sh/nvm) in your base system, install the latest LTS version of Node and install the following package:
 
 ```bash
 npm install -g cspell @cspell/dict-it-it @vlabo/cspell-lsp
