@@ -29,7 +29,7 @@ sudo apt install kitty
 
 | Module | Dependency Type | Description |
 | :--- | :--- | :--- |
-| [`scripts`](../scripts) | Assets / Typography | `kitty.conf` is configured to use the **Adwaita Mono Nerd Font Mono** installed by `install-adwaita-nerd-font` (`font_family family="AdwaitaMono Nerd Font Mono"`). |
+| [`scripts`](../scripts) | Assets / Typography | `kitty.conf` is configured to use the **JetBrains Mono Nerd Font Mono** installed by `install-nerd-fonts` (`font_family family="JetBrainsMono Nerd Font Mono"`). |
 
 ---
 

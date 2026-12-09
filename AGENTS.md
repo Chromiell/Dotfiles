@@ -102,7 +102,7 @@ Each module also has its own `README.md` with package requirements, module depen
    Always keep the tracked template (`*.example` / `*_template`) in sync with new variables, using sanitized placeholders.
 3. **Respect per-module `.gitignore` files.** They intentionally exclude secrets, machine-local overrides, and regenerated runtime state (e.g. `lazy-lock.json`, the oh-my-opencode-slim manifest). Do not force-add ignored files.
 4. **Keep module READMEs accurate.** When changing a module's packages, structure, or dependencies, update that module's `README.md`.
-5. **Dependencies are cross-module.** Many modules depend on the Adwaita Mono Nerd Font installed by `scripts/.local/bin/install-adwaita-nerd-font`, and on `zsh/` for aliases. When adding a dependency, document it in both modules' READMEs (see existing "Dotfiles Module Dependencies" tables).
+5. **Dependencies are cross-module.** Many modules depend on the Adwaita Mono and JetBrains Mono Nerd Fonts installed by `scripts/.local/bin/install-nerd-fonts`, and on `zsh/` for aliases. When adding a dependency, document it in both modules' READMEs (see existing "Dotfiles Module Dependencies" tables).
 6. **No destructive operations.** Do not delete user configuration, remove Stow packages, or rewrite live `$HOME` files unless explicitly asked.
 7. **Match existing style.** Config files, scripts, and READMEs follow consistent formatting and section conventions — mirror them.
 8. **Shared directories must exist before stowing.** `~/.local/bin`, `~/Documents` and `~/Projects` are written to by multiple packages and/or runtime tools. Create them first (see **Shared Directories**) so Stow links files into them instead of folding them into repo symlinks.

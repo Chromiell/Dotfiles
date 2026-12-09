@@ -109,15 +109,16 @@ mkdir -p ~/.local/bin ~/Documents ~/Projects
 ### 🔤 3. Install Fonts
 
 Font binaries are not committed to the repository; they are downloaded on
-demand. Download the Adwaita Mono Nerd Font used for icons and glyphs:
+demand. Download the Adwaita Mono and JetBrains Mono Nerd Fonts used for icons,
+glyphs and terminal typography:
 
 ```bash
 cd ~/.dotfiles
 stow scripts
-install-adwaita-nerd-font
+install-nerd-fonts
 ```
 
-See the [`install-adwaita-nerd-font` script](./scripts/README.md) for installer
+See the [`install-nerd-fonts` script](./scripts/README.md) for installer
 options.
 
 ---

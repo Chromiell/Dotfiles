@@ -26,7 +26,7 @@ This repository contains operational, deployment, backup, and utility scripts us
     - [`gitpull.sh`](#gitpullsh)
     - [`gitpullPostScript.sh`](#gitpullpostscriptsh)
   - [4. System Administration, Hardware & Desktop Utilities](#4-system-administration-hardware--desktop-utilities)
-    - [`install-adwaita-nerd-font`](#install-adwaita-nerd-font)
+    - [`install-nerd-fonts`](#install-nerd-fonts)
     - [`toggle-nvidia-pm`](#toggle-nvidia-pm)
     - [`toggle_paperwm.sh`](#toggle_paperwmsh)
     - [`swap.sh`](#swapsh)
@@ -272,19 +272,19 @@ run only; use `>>` to keep history and add a `logrotate` rule to bound its size.
 
 ### 4. System Administration, Hardware & Desktop Utilities
 
-#### `install-adwaita-nerd-font`
+#### `install-nerd-fonts`
 
-- **Location:** `.local/bin/install-adwaita-nerd-font`
-- **Description:** Resolves the latest Adwaita Mono Nerd Font release (or a pinned tag), downloads the official archive, and installs the `*.ttf` files into `~/.local/share/fonts`, then refreshes the font cache. Keeps the font binaries out of the Git repository.
-- **Dependencies:** `curl`, `unzip`, `fontconfig` (`fc-cache`).
+- **Location:** `.local/bin/install-nerd-fonts`
+- **Description:** Resolves the latest Nerd Fonts release (or a pinned tag), downloads the official Adwaita Mono and JetBrains Mono archives, and installs the `*.ttf` files into `~/.local/share/fonts`, then refreshes the font cache. JetBrains Mono is installed with ligatures; the `NL` (no-ligature) variants are skipped. Keeps the font binaries out of the Git repository.
+- **Dependencies:** `curl`, `tar`, `xz-utils` (`xz`), `fontconfig` (`fc-cache`).
 - **Options:** `--version <tag|latest>` (default `latest`), `--force`, `--no-cache`, `--help`.
 - **Key Operations:**
   1. Resolves the target font directory from `XDG_DATA_HOME` (default `~/.local/share/fonts`).
   2. Queries the GitHub API for the latest release tag (default) or uses the tag passed to `--version`.
-  3. Skips the download when the resolved version marker is already present (unless `--force`).
-  4. Fetches the Nerd Fonts archive over HTTPS, extracts only `*.ttf`, and installs them with `install -m 0644`.
+  3. Skips the download when the resolved version marker and the key font files are already present (unless `--force`).
+  4. Fetches both Nerd Fonts `.tar.xz` archives over HTTPS, extracts only `*.ttf`, and installs them with `install -m 0644`.
   5. Writes a version marker file and runs `fc-cache -f`.
-- **Notes:** Set `GITHUB_TOKEN` to raise the GitHub API rate limit for the latest-release lookup.
+- **Notes:** Set `GITHUB_TOKEN` to raise the GitHub API rate limit for the latest-release lookup. The `.tar.xz` assets are used instead of the much larger `.zip` archives and are available from Nerd Fonts v3.1.1 onward (Adwaita Mono itself starts at v3.4.0).
 
 #### `toggle-nvidia-pm`
 

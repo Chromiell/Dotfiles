@@ -28,7 +28,7 @@ sudo apt install eza
 
 | Module | Dependency Type | Description |
 | :--- | :--- | :--- |
-| [`scripts`](../scripts) | Assets / Icons | File and directory iconography (`--icons`) relies on the **Adwaita Mono Nerd Font** installed by `install-adwaita-nerd-font`. |
+| [`scripts`](../scripts) | Assets / Icons | File and directory iconography (`--icons`) relies on the **Adwaita Mono Nerd Font** installed by `install-nerd-fonts`. |
 | [`zsh`](../zsh) | Complementary Shell | Provides custom Zsh aliases and functions (`l`, `la`, `ll`, `llt`, `lll`, `ld`, etc.) integrating with `eza`. |
 
 ---
