@@ -125,6 +125,9 @@ installed once per machine as described above.
 │   └── tools.json            #   tool schemas mirrored from GridCraft
 ├── wordcraft-mcp/            # Tracked: self-contained WordCraft MCP launcher
 │   └── server.mjs            #   live control channel / headless fallback
+├── photocraft-mcp/           # Tracked: self-contained PhotoCraft MCP launcher
+│   ├── server.mjs            #   token-verified bridge / headless fallback
+│   └── tools.json            #   tool schemas mirrored from PhotoCraft
 ├── skills/                   # Tracked: custom skills + local oh-my-opencode-slim skill
 └── service.json              # Local service password (git-ignored)
 ```
@@ -553,11 +556,12 @@ opencode service restart
 | `browse` | Local (Node) | Drive the user's real Chrome via the OpenCode Browse extension (see [Browser control](#browser-control-with-the-browse-extension)) | None |
 | `gridcraft` | Local (Node) | GridCraft spreadsheets — live GUI workbook or bundled headless engine | None |
 | `wordcraft` | Local (Node) | WordCraft documents — live GUI document or bundled headless engine | None |
+| `photocraft` | Local (Node) | PhotoCraft images — live GUI window (token-verified) or bundled headless engine | None |
 
-> `gridcraft` and `wordcraft` are configured with `"disabled": true`, so they
-> stay unconnected by default and cost nothing until you need them. Enable one
-> by hand — remove its `"disabled"` line in `opencode.jsonc` (or toggle it in
-> the client) and restart the service.
+> `gridcraft`, `wordcraft` and `photocraft` are configured with
+> `"disabled": true`, so they stay unconnected by default and cost nothing until
+> you need them. Enable one by hand — remove its `"disabled"` line in
+> `opencode.jsonc` (or toggle it in the client) and restart the service.
 
 ### GridCraft
 
@@ -615,13 +619,50 @@ other app, so both tool sets stay usable; only the app that owns `7979` is
 controlled live. To control both live, start WordCraft with `--control 7978` and
 set `WORDCRAFT_PORT=7978` in the OpenCode service environment.
 
+### PhotoCraft
+
+The PhotoCraft MCP server is tracked in `photocraft-mcp/` and follows the same
+self-contained pattern. It requires the PhotoCraft AppImage (default
+`~/AppImages/photocraft.appimage`) and no helper scripts.
+
+PhotoCraft authenticates its control channel with a 64-hex token, so the
+launcher is stricter than the other two: it identifies a listener with the
+`auth.challenge` handshake and only bridges when a token is also available
+(`PHOTOCRAFT_CONTROL_TOKEN`, `PHOTOCRAFT_CONTROL_TOKEN_FILE`, or the connection
+record written by `photocraft_launch`). Otherwise it extracts `photocraft-cli` to
+`~/.cache/photocraft-mcp/` on first use and runs headless. Default port `7982`
+avoids `7979`.
+
+The bundled CLI owns the MCP surface (21 tools headless, 22 in bridge mode plus
+the `photocraft://document` and `photocraft://commands` resources), so tool names
+and result shapes match PhotoCraft 0.24.4. The launcher adds `photocraft_status`,
+`photocraft_launch` and `photocraft_quit`, and defaults `command_list` to its
+compact rows (the full ~1,000-command catalogue is ~350 KB).
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `PHOTOCRAFT_APPIMAGE` | `~/AppImages/photocraft.appimage` | AppImage location |
+| `PHOTOCRAFT_CLI` | extracted cache | Use an explicit `photocraft-cli` binary |
+| `PHOTOCRAFT_MODE` | auto | Force `auto`, `bridge` or `headless` |
+| `PHOTOCRAFT_PORT` | `7982` | Control-channel port |
+| `PHOTOCRAFT_CONTROL_TOKEN` | unset | Control token (64 hex digits) |
+| `PHOTOCRAFT_CONTROL_TOKEN_FILE` | launch record or cache token file | Token file |
+| `PHOTOCRAFT_READ_ROOT` | `$HOME` | Headless read roots (`:` separates several) |
+| `PHOTOCRAFT_WRITE_ROOT` | `$HOME` | Headless write roots (`:` separates several) |
+| `PHOTOCRAFT_WAIT_MS` | `30000` | `photocraft_launch` readiness timeout |
+| `PHOTOCRAFT_CONFIG_DIR` | `~/.config/photocraft` | App settings directory |
+
+`photocraft_launch` starts the app with a control channel and records the
+connection, but a session that started headless stays headless; restart the MCP
+server to drive the live window.
+
 ---
 
 ## 🔗 Related Modules
 
 - [`zsh`](../zsh) — provides `~/.zshenv` (OpenCode background-subagent variables) and
   `~/.zshadditions` (the untracked shell environment used to export `EXA_API_KEY`).
-- [`.github`](../.github) — CI syntax-checks both MCP `server.mjs` files with
+- [`.github`](../.github) — CI syntax-checks the MCP `server.mjs` files with
   `node --check` (see [CI.md](../.github/CI.md)); code scanning is not enabled for
   JavaScript/TypeScript because CodeQL skips the hidden `.config` directory.
 

@@ -193,6 +193,29 @@
                     "{env:HOME}/.config/opencode/wordcraft-mcp/server.mjs",
                 ],
             },
+
+            // PhotoCraft images and layered documents (the
+            // ai.storyteller.photocraft AppImage). Disabled by default like
+            // GridCraft and WordCraft; enable it by hand when editing images.
+            // Same self-contained pattern: the launcher extracts the bundled
+            // photocraft-cli from the AppImage on first use. PhotoCraft's
+            // control channel needs a 64-hex token, so the server bridges only
+            // when it finds a verified channel plus credentials
+            // (PHOTOCRAFT_CONTROL_TOKEN / _TOKEN_FILE, or the connection record
+            // written by photocraft_launch); otherwise it stays headless.
+            // Default port 7982 avoids 7979, shared by GridCraft and WordCraft.
+            // The launcher also adds photocraft_status, photocraft_launch and
+            // photocraft_quit. Override the AppImage with PHOTOCRAFT_APPIMAGE
+            // and the headless roots with PHOTOCRAFT_READ_ROOT /
+            // PHOTOCRAFT_WRITE_ROOT (both default to $HOME).
+            "photocraft": {
+                "type": "local",
+                "disabled": true,
+                "command": [
+                    "node",
+                    "{env:HOME}/.config/opencode/photocraft-mcp/server.mjs",
+                ],
+            },
             // Resolve `browse` from PATH instead of pinning an absolute path, so
             // the same config works on every machine/user and survives Node
             // upgrades under nvm (the binary lives in an nvm version dir).
