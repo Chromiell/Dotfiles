@@ -85,6 +85,12 @@
     # Enables helpful coloring in terminal outputs
     ui = auto
 
+[format]
+    # Makes 'fuller' the default pretty format for `git log` and `git show`,
+    # showing the full commit message and author/commit dates instead of
+    # the compact 'medium' layout.
+    pretty = fuller
+
 [init]
     # Sets the default branch name to 'main' for all newly initialized repos
     defaultBranch = main

@@ -91,6 +91,10 @@ These configurations modify Git's fundamental interaction with your operating sy
 - **`pager = less -R`**: Instructs Git to pass log outputs and diffs through the `less` pager with the `-R` (raw control characters) flag. This forces long text lines to wrap naturally rather than chopping off the screen edge, while preserving full ANSI color rendering.
 - **`ui = auto`**: Automatically activates color-coded text across terminal interfaces (`git status`, `git diff`, `git log`), tailoring colors depending on whether output goes directly to a terminal or a piped file.
 
+### 🖨 Commit Display Format
+
+- **`format.pretty = fuller`**: Sets the default pretty format for `git log` and `git show`. Instead of the compact `medium` layout, `fuller` prints the full commit message and provides both the author date and commit date, giving more context in history output without needing a `--pretty=fuller` flag each time.
+
 ### 🤖 Initialization & Automation
 
 - **`defaultBranch = main`**: Standardizes the default branch name as `main` for all newly initialized repositories via `git init`, matching modern industry standards and remote hosting conventions (such as GitHub and GitLab).
