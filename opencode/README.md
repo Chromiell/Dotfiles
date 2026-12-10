@@ -121,13 +121,17 @@ installed once per machine as described above.
 ├── usage-sidebar.json        # Tracked: usage panel options (refresh, position, display)
 ├── oh-my-opencode-slim.json  # Tracked: multi-agent presets (opencode-go active)
 ├── gridcraft-mcp/            # Tracked: self-contained GridCraft MCP server
-│   ├── server.mjs            #   live control channel / headless fallback
-│   └── tools.json            #   tool schemas mirrored from GridCraft
+│   ├── server.mjs            #   bundled-CLI proxy (--connect / headless)
+│   ├── tools.json            #   tool schemas mirrored from GridCraft (review only)
+│   └── smoke.mjs             #   headless smoke test (manual, after AppImage upgrades)
 ├── wordcraft-mcp/            # Tracked: self-contained WordCraft MCP launcher
-│   └── server.mjs            #   live control channel / headless fallback
+│   ├── server.mjs            #   bundled-CLI proxy (roots; CLI routes per call)
+│   ├── tools.json            #   tool schemas mirrored from WordCraft (review only)
+│   └── smoke.mjs             #   headless smoke test (manual, after AppImage upgrades)
 ├── photocraft-mcp/           # Tracked: self-contained PhotoCraft MCP launcher
 │   ├── server.mjs            #   token-verified bridge / headless fallback
-│   └── tools.json            #   tool schemas mirrored from PhotoCraft
+│   ├── tools.json            #   tool schemas mirrored from PhotoCraft (review only)
+│   └── smoke.mjs             #   headless smoke test (manual, after AppImage upgrades)
 ├── skills/                   # Tracked: custom skills + local oh-my-opencode-slim skill
 └── service.json              # Local service password (git-ignored)
 ```
@@ -567,20 +571,40 @@ opencode service restart
 
 The GridCraft MCP server is tracked in `gridcraft-mcp/` and is fully
 self-contained: there are no helper scripts in `~/.local/bin`. It requires the
-GridCraft AppImage (default `~/AppImages/gridcraft.appimage`).
+GridCraft AppImage (default `~/AppImages/gridcraft.appimage`). The launcher
+extracts the bundled `gridcraft-cli` to `~/.cache/gridcraft-mcp/` on first use
+(the cache records the AppImage's size and mtime and refreshes automatically
+when either changes) and proxies the MCP protocol to it, so the tool surface
+always matches the installed app (22 tools in GridCraft 0.20.0, including
+`list_windows`, plus the `gridcraft://` resources):
 
-- If GridCraft is running with its control channel (`gridcraft.appimage --control 7979`),
-  the server talks directly to the live GUI workbook over TCP.
-- Otherwise, it extracts the `gridcraft-cli` bundled inside the AppImage to
-  `~/.cache/gridcraft-mcp/` on first use and runs the headless engine. The cache is
-  refreshed automatically when the AppImage changes.
+- If GridCraft is running with its token-authenticated control channel
+  (`gridcraft.appimage --control 7979`), the CLI's `--connect` mode operates
+  on the live GUI workbook. The launcher first verifies the listener with the
+  CLI's authenticated `send <port> document.inspect` probe, so a WordCraft
+  listener on the same default port falls back to headless instead of
+  breaking the session. The CLI reads the control token itself (the app's
+  `$XDG_RUNTIME_DIR/gridcraft/control-<port>.token`, or
+  `GRIDCRAFT_CONTROL_TOKEN`).
+- Otherwise the headless engine runs in-process.
+
+On top of the bundled surface the launcher adds `gridcraft_status` and
+requires a `search` string on `list_commands`, so the full ~124 KB catalogue
+(391 commands) is only returned when explicitly requested with
+`{"search": ""}`. `tools.json` mirrors the bundled surface for review only
+(the launcher never reads it). Note that GridCraft's CLI has no read/write
+root confinement flags: the headless engine can open and save any path the
+user can — see the module README's security note.
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `GRIDCRAFT_PORT` | `7979` | Control-channel port |
-| `GRIDCRAFT_APPIMAGE` | `~/AppImages/gridcraft.appimage` | AppImage location |
+| `GRIDCRAFT_APPIMAGE` | `~/AppImages/gridcraft.appimage` | AppImage location (`~/` expands) |
+| `GRIDCRAFT_CLI` | extracted cache | Use an explicit `gridcraft-cli` binary (`~/` expands) |
 | `GRIDCRAFT_MODE` | auto | Force `direct` or `headless` |
-| `GRIDCRAFT_TIMEOUT` | `120000` | Control-request timeout (ms) |
+| `GRIDCRAFT_CONTROL_TOKEN` | unset | Control token for `--connect` (usually read from the app's token file) |
+| `GRIDCRAFT_IN` | unset | Headless start-up workbook file |
+| `GRIDCRAFT_SAMPLE` | unset | Headless start-up sample (`budget`, `sales`, `grades`) |
 
 After changing the config, run `opencode reload` (or restart the service) so the
 new command is picked up.
@@ -589,35 +613,39 @@ new command is picked up.
 
 The WordCraft MCP server is tracked in `wordcraft-mcp/` and follows the same
 self-contained pattern. It requires the WordCraft AppImage (default
-`~/AppImages/wordcraft.appimage`) and no helper scripts.
+`~/AppImages/wordcraft.appimage`) and no helper scripts. The launcher extracts
+`wordcraft-cli` from the AppImage to `~/.cache/wordcraft-mcp/` on first use
+(the cache records the AppImage's size and mtime and refreshes automatically
+when either changes) and always passes the read/write roots: since WordCraft
+0.20 the CLI finds the open WordCraft window on every call while AI agents are
+on in the app, otherwise it runs a headless session confined to those roots.
+`WORDCRAFT_MODE=headless` forces the headless session; `direct` is kept as a
+legacy alias for `auto`.
 
-- If WordCraft is running with its control channel
-  (`wordcraft.appimage --control 7979`), the launcher starts the bundled
-  `wordcraft-cli` in bridge mode and operates on the live GUI document.
-- Otherwise it extracts `wordcraft-cli` from the AppImage to
-  `~/.cache/wordcraft-mcp/` on first use and runs a headless session. The cache
-  is refreshed automatically when the AppImage changes.
-
-The bundled CLI owns the MCP surface (16 tools plus the `wordcraft://document`
-and `wordcraft://commands` resources), so tool names and result shapes match
-WordCraft 0.10.0. The launcher additionally applies the `list_commands` `query`
-filter, which 0.10.0 accepts but ignores.
+The bundled CLI owns the MCP surface (19 tools in WordCraft 0.20.2 plus the
+`wordcraft://document` and `wordcraft://commands` resources), so tool names
+and result shapes match the installed app. `list_commands` needs no
+launcher-side filtering any more — 0.20.2 applies its `query` itself (the
+instructions note that the unfiltered catalogue is ~179 KB). The launcher
+adds `wordcraft_status` (app state, routing, effective roots, paths).
+`tools.json` mirrors the bundled surface for review only (the launcher never
+reads it). The old `--connect` bridge and `WORDCRAFT_PORT` are deprecated and
+ignored by wordcraft-cli >= 0.20 — WordCraft no longer uses a control port, so
+it no longer collides with GridCraft's `7979`.
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `WORDCRAFT_PORT` | `7979` | Control-channel port |
-| `WORDCRAFT_APPIMAGE` | `~/AppImages/wordcraft.appimage` | AppImage location |
-| `WORDCRAFT_MODE` | auto | Force `direct` or `headless` |
-| `WORDCRAFT_CLI` | extracted cache | Use an explicit `wordcraft-cli` binary |
-| `WORDCRAFT_READ_ROOT` | `$HOME` | Headless read confinement |
-| `WORDCRAFT_WRITE_ROOT` | `$HOME` | Headless write confinement |
-| `WORDCRAFT_AUTHOR` | unset | Optional headless author name |
+| `WORDCRAFT_APPIMAGE` | `~/AppImages/wordcraft.appimage` | AppImage location (`~/` expands) |
+| `WORDCRAFT_CLI` | extracted cache | Use an explicit `wordcraft-cli` binary (`~/` expands) |
+| `WORDCRAFT_MODE` | auto | `auto`/`direct` (CLI routing) or `headless` |
+| `WORDCRAFT_READ_ROOT` | `$HOME` | Headless read confinement — exactly one folder |
+| `WORDCRAFT_WRITE_ROOT` | `$HOME` | Headless write confinement — exactly one folder |
+| `WORDCRAFT_WHEN_CLOSED` | app setting | `launch`, `headless` or `error` while the app is closed |
+| `WORDCRAFT_AUTHOR` | unset | Optional author name for tracked changes and comments |
 
-WordCraft and GridCraft both default to port `7979`. Both MCP servers probe the
-listener and fall back to their headless engine when the port belongs to the
-other app, so both tool sets stay usable; only the app that owns `7979` is
-controlled live. To control both live, start WordCraft with `--control 7978` and
-set `WORDCRAFT_PORT=7978` in the OpenCode service environment.
+Unlike PhotoCraft, wordcraft-cli accepts exactly one read root and one write
+root (repeated flags are an upstream error), so a `:`-separated list is
+refused at startup with an explanatory message.
 
 ### PhotoCraft
 
@@ -629,9 +657,12 @@ PhotoCraft authenticates its control channel with a 64-hex token, so the
 launcher is stricter than the other two: it identifies a listener with the
 `auth.challenge` handshake and only bridges when a token is also available
 (`PHOTOCRAFT_CONTROL_TOKEN`, `PHOTOCRAFT_CONTROL_TOKEN_FILE`, or the connection
-record written by `photocraft_launch`). Otherwise it extracts `photocraft-cli` to
-`~/.cache/photocraft-mcp/` on first use and runs headless. Default port `7982`
-avoids `7979`.
+record written by `photocraft_launch`) — and only when that token is exactly
+64 hex digits, so an empty or stale token file counts as no credentials
+instead of failing the handshake obscurely. Otherwise it extracts
+`photocraft-cli` to `~/.cache/photocraft-mcp/` on first use (cache keyed by
+the AppImage's size and mtime) and runs headless. Default port `7982` avoids
+`7979`.
 
 The bundled CLI owns the MCP surface (21 tools headless, 22 in bridge mode plus
 the `photocraft://document` and `photocraft://commands` resources), so tool names
@@ -654,7 +685,13 @@ compact rows (the full ~1,000-command catalogue is ~350 KB).
 
 `photocraft_launch` starts the app with a control channel and records the
 connection, but a session that started headless stays headless; restart the MCP
-server to drive the live window.
+server to drive the live window. Local lifecycle tools never block other
+requests: passthrough forwarding is unqueued, so a slow launch wait cannot
+stall concurrent tool calls.
+
+Each MCP launcher ships a headless `smoke.mjs` (minimal handshake plus
+read-only calls, never touching the GUI) — run it after upgrading an AppImage:
+`node ~/.config/opencode/<app>-mcp/smoke.mjs`.
 
 ---
 

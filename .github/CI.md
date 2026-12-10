@@ -47,7 +47,7 @@ and `markdownlint-cli2` are installed in run steps at pinned versions (see
 | [`zsh`](../zsh) | Linting target | Every zsh file is parsed by `zsh -n`. |
 | [`neovim`](../neovim) | Linting target | Lua files are checked by StyLua. |
 | [`pythonScripts`](../pythonScripts) | Linting target | Python files are checked by Ruff. |
-| [`opencode`](../opencode) | Linting target | The GridCraft, WordCraft and PhotoCraft `server.mjs` files are syntax-checked by `node --check`. |
+| [`opencode`](../opencode) | Linting target | The GridCraft, WordCraft and PhotoCraft `server.mjs` and `smoke.mjs` files are syntax-checked by `node --check`. |
 | [`.github`](./workflows) | Linting target | Workflow files are validated by actionlint. |
 | all modules | Linting target | Tracked YAML is checked by yamllint and tracked Markdown by markdownlint. |
 | all modules | Layout check | The `stow` job stows every package into a temporary `$HOME` and asserts the resulting symlinks resolve back into the checkout. |

@@ -39,8 +39,9 @@ that path by itself, so no extra environment is needed. Port `7982` avoids
 token file location, records `~/.cache/photocraft-mcp/connection.json`, and waits
 for the control server before returning.
 
-The first headless run extracts the CLI (about 133 MB). It is reused until the
-AppImage's modification time changes.
+The first headless run extracts the CLI (about 133 MB). The cache records the
+AppImage's size and modification time in `photocraft-cli.meta.json` and is
+refreshed automatically when either changes.
 
 ## Tools
 
@@ -94,6 +95,19 @@ CLI=~/.cache/photocraft-mcp/photocraft-cli
 The trailing `sleep 3` keeps stdin open; closing it immediately can truncate the
 `tools/list` response.
 
+## Headless smoke test
+
+`smoke.mjs` spawns the launcher in forced headless mode (it never touches the
+GUI), runs a minimal handshake plus read-only calls — including the
+`command_list` compact default and a non-spawning `photocraft_launch`
+rejection — and exits non-zero on failure:
+
+```bash
+node ~/.config/opencode/photocraft-mcp/smoke.mjs
+```
+
+Run it after upgrading the PhotoCraft AppImage.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -111,8 +125,11 @@ The trailing `sleep 3` keeps stdin open; closing it immediately can truncate the
 
 Credentials are tried in this order: `PHOTOCRAFT_CONTROL_TOKEN`, then
 `PHOTOCRAFT_CONTROL_TOKEN_FILE`, then the launch record, then the default cache
-paths. In `bridge` mode a missing channel is a startup error; in `auto` the
-server falls back to headless.
+paths. A token only counts when it is exactly 64 hex digits — an empty or
+stale token file is treated as no credentials (with a log line for a malformed
+env token) instead of failing the bridge handshake obscurely. In `bridge`
+mode a missing channel is a startup error; in `auto` the server falls back to
+headless.
 
 In headless mode, file paths are confined to the read and write roots; a path
 outside them is refused. In bridge mode the app's own folders apply (set at

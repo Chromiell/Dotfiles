@@ -5,42 +5,96 @@ documents. It needs only Node.js and the WordCraft AppImage; there are no helper
 scripts in `~/.local/bin`.
 
 The launcher extracts the `wordcraft-cli` bundled inside the AppImage and hands
-the MCP protocol to it, so the tool surface is exactly the one shipped with
-WordCraft 0.10.0: 16 tools plus the `wordcraft://document` and
-`wordcraft://commands` resources. The only interception is the `list_commands`
-`query` filter, which 0.10.0 accepts but does not apply.
+the MCP protocol to it, so tools, result shapes and resources are exactly the
+ones shipped with the installed WordCraft. On top of the bundled surface it
+adds a `wordcraft_status` tool.
 
 ## Backends
 
-| Condition | Backend |
-| :--- | :--- |
-| WordCraft is listening on `127.0.0.1:7979` | Direct control channel — operates on the live GUI document |
-| Port is closed or belongs to another app | Headless — extracts `wordcraft-cli` to `~/.cache/wordcraft-mcp/` and runs a headless session |
+Since WordCraft 0.20 the CLI routes calls itself: plain `wordcraft-cli mcp`
+with read/write roots finds the open WordCraft window on every call while AI
+agents are on in the app (ArtCraft Launcher › Settings › AI agents),
+otherwise it runs a headless session confined to those roots. The launcher
+therefore always passes the roots and leaves routing to the CLI:
 
-Start WordCraft with its control channel enabled to use the live document:
+| `WORDCRAFT_MODE` | Backend |
+| :--- | :--- |
+| `auto` (default), `direct` (legacy alias) | CLI routing: open window per call when AI agents are on, else headless |
+| `headless` | Forced headless session (`--headless`), never touches the GUI |
+
+The old `--connect <port>` bridge and `WORDCRAFT_PORT` are deprecated and
+ignored by wordcraft-cli >= 0.20 (the launcher logs and ignores the variable);
+there is no port to choose any more. GridCraft still defaults to port 7979,
+but WordCraft no longer uses a control port, so the two no longer collide.
+
+The first run extracts the bundled CLI (about 77 MB) to
+`~/.cache/wordcraft-mcp/`. The cache records the AppImage's size and
+modification time in `wordcraft-cli.meta.json` and is refreshed automatically
+when either changes. Delete the cache directory to force a fresh extraction.
+
+## Tools
+
+The bundled CLI owns the MCP surface — 19 tools in WordCraft 0.20.2 plus the
+`wordcraft://document` and `wordcraft://commands` resources. The launcher
+adds `wordcraft_status` (whether the app is running, how calls are routed,
+the effective read/write roots, author and when-closed policy, AppImage and
+CLI paths).
+
+`list_commands` needs no launcher-side filtering any more: 0.20.2 applies its
+`query` argument itself (without it the full catalogue is ~680 commands /
+179 KB, so always pass `query`).
+
+`tools.json` mirrors the 19 headless tools of WordCraft 0.20.2 **for review
+only** — the launcher never reads it. Regenerate it after an upgrade to diff
+the surface:
 
 ```bash
-~/AppImages/wordcraft.appimage --control 7979
+cd ~/.dotfiles/opencode/.config/opencode/wordcraft-mcp
+CLI=~/.cache/wordcraft-mcp/wordcraft-cli
+
+( printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"schema-refresh","version":"1"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'; sleep 3 ) |
+  "$CLI" mcp --headless --automation-read-root "$HOME" --automation-write-root "$HOME" 2>/dev/null |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=s.trim().split("\n").map(JSON.parse).find(x=>x.id===2);process.stdout.write(JSON.stringify(m.result.tools,null,2)+"\n")})' \
+  > tools.json
 ```
 
-The first headless run extracts the bundled CLI (about 77 MB). It is reused
-until the AppImage's modification time changes.
+The trailing `sleep 3` keeps stdin open; closing it immediately can truncate
+the `tools/list` response.
+
+## Headless smoke test
+
+`smoke.mjs` spawns the launcher in forced headless mode (it never touches the
+GUI), runs a minimal handshake plus read-only calls, and exits non-zero on
+failure:
+
+```bash
+node ~/.config/opencode/wordcraft-mcp/smoke.mjs
+```
+
+Run it after upgrading the WordCraft AppImage.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `WORDCRAFT_PORT` | `7979` | Control-channel port |
-| `WORDCRAFT_APPIMAGE` | `~/AppImages/wordcraft.appimage` | AppImage location |
-| `WORDCRAFT_MODE` | auto | Force `direct` or `headless` |
-| `WORDCRAFT_CLI` | extracted cache | Use an explicit `wordcraft-cli` binary |
-| `WORDCRAFT_READ_ROOT` | `$HOME` | Headless read confinement |
-| `WORDCRAFT_WRITE_ROOT` | `$HOME` | Headless write confinement |
-| `WORDCRAFT_AUTHOR` | unset | Optional headless author name |
+| `WORDCRAFT_APPIMAGE` | `~/AppImages/wordcraft.appimage` | AppImage location (`~/` expands) |
+| `WORDCRAFT_CLI` | extracted cache | Use an explicit `wordcraft-cli` binary (`~/` expands) |
+| `WORDCRAFT_MODE` | auto | `auto`/`direct` (CLI routing) or `headless` |
+| `WORDCRAFT_READ_ROOT` | `$HOME` | Headless read confinement — exactly one folder |
+| `WORDCRAFT_WRITE_ROOT` | `$HOME` | Headless write confinement — exactly one folder |
+| `WORDCRAFT_WHEN_CLOSED` | app setting | `launch`, `headless` or `error` while the app is closed |
+| `WORDCRAFT_AUTHOR` | unset | Author name for tracked changes and comments |
 
-OpenCode launches it from `opencode.jsonc`. It is registered with
-`"disabled": true`, so it stays unconnected until you remove that line (or
-enable it in the client) and restart the service:
+Unlike PhotoCraft, wordcraft-cli accepts exactly one read root and one write
+root (repeated flags are an upstream error), so a `:`-separated list is
+refused at startup with an explanatory message — point the variables at a
+single parent folder instead.
+
+`WORDCRAFT_PORT` is recognised but ignored (see above).
+
+OpenCode launches it from `opencode.jsonc`:
 
 ```jsonc
 "wordcraft": {
@@ -52,15 +106,3 @@ enable it in the client) and restart the service:
     ],
 },
 ```
-
-WordCraft and GridCraft both default to port `7979`. The launcher probes the
-listener and falls back to a headless session when the port belongs to the
-other app, so both tool sets stay usable; only the app that owns `7979` is
-controlled live. To control both live, start WordCraft with `--control 7978`
-and set `WORDCRAFT_PORT=7978` in the OpenCode service environment.
-
-## Cache
-
-The extracted binary lives at `~/.cache/wordcraft-mcp/wordcraft-cli`. Delete it
-to force a fresh extraction; the launcher also re-extracts automatically when
-the AppImage is newer than the cache.

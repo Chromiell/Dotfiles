@@ -157,14 +157,18 @@
             // enable it by hand (remove `"disabled": true` or toggle it in the
             // client) when working with spreadsheets. The MCP server is tracked
             // in this config directory and needs no helper scripts in
-            // ~/.local/bin. If GridCraft is listening on its control channel
-            // (127.0.0.1:7979, started with
-            // `gridcraft.appimage --control 7979`) it talks to the live GUI
-            // workbook over TCP; otherwise it extracts the bundled
-            // gridcraft-cli from the AppImage on first use and runs the
-            // headless engine. Override the port with GRIDCRAFT_PORT and the
-            // AppImage path with GRIDCRAFT_APPIMAGE. `{env:HOME}` is expanded
-            // by OpenCode's config loader.
+            // ~/.local/bin. It extracts the bundled gridcraft-cli from the
+            // AppImage on first use and proxies to it: with its `--connect`
+            // mode against the live GUI workbook when GridCraft is listening
+            // on its token-authenticated control channel (127.0.0.1:7979,
+            // started with `gridcraft.appimage --control 7979`; the CLI reads
+            // the app's token from $XDG_RUNTIME_DIR/gridcraft/ or
+            // GRIDCRAFT_CONTROL_TOKEN), otherwise the headless engine. The
+            // launcher verifies the listener via the CLI's authenticated
+            // `send` probe before bridging, so a WordCraft listener on 7979
+            // falls back to headless. Override the port with GRIDCRAFT_PORT
+            // and the AppImage path with GRIDCRAFT_APPIMAGE. `{env:HOME}` is
+            // expanded by OpenCode's config loader.
             "gridcraft": {
                 "type": "local",
                 "disabled": true,
@@ -177,14 +181,16 @@
             // WordCraft documents (ai.storyteller.wordcraft AppImage).
             // Disabled by default like GridCraft; enable it by hand when
             // working with documents. Same self-contained pattern: no helper
-            // scripts. If WordCraft is listening on its control channel
-            // (127.0.0.1:7979, started with
-            // `wordcraft.appimage --control 7979`) the bundled CLI operates on
-            // the live GUI document; otherwise it extracts the CLI from the
-            // AppImage on first use and runs a headless session. Override the
-            // port with WORDCRAFT_PORT, the AppImage with WORDCRAFT_APPIMAGE,
-            // and the headless file roots with WORDCRAFT_READ_ROOT /
-            // WORDCRAFT_WRITE_ROOT (both default to $HOME).
+            // scripts. It extracts the bundled wordcraft-cli from the
+            // AppImage on first use and always passes the read/write roots:
+            // since WordCraft 0.20 the CLI finds the open window on every
+            // call while AI agents are on in the app, otherwise it runs a
+            // headless session confined to those roots (WORDCRAFT_MODE=
+            // headless forces headless). WORDCRAFT_PORT is deprecated and
+            // ignored upstream. Override the AppImage with
+            // WORDCRAFT_APPIMAGE and the file roots with
+            // WORDCRAFT_READ_ROOT / WORDCRAFT_WRITE_ROOT (exactly one folder
+            // each, both default to $HOME).
             "wordcraft": {
                 "type": "local",
                 "disabled": true,

@@ -38,6 +38,7 @@ const CACHE_DIR = path.join(
     "photocraft-mcp",
 );
 const CLI_CACHE = path.join(CACHE_DIR, "photocraft-cli");
+const CLI_META = `${CLI_CACHE}.meta.json`;
 const CONNECTION_FILE = path.join(CACHE_DIR, "connection.json");
 const LAUNCH_LOG = path.join(CACHE_DIR, "app.log");
 const DEFAULT_WAIT_MS = Number.parseInt(process.env.PHOTOCRAFT_WAIT_MS ?? "30000", 10) || 30000;
@@ -108,18 +109,22 @@ function findAppImage() {
     if (isFile(preferred) && isExecutable(preferred)) return preferred;
 
     const dir = path.join(HOME, "AppImages");
+    let best = null;
     try {
-        const match = fs
-            .readdirSync(dir)
-            .filter((name) => /photocraft.*\.appimage$/i.test(name))
-            .map((name) => path.join(dir, name))
-            .find((file) => isFile(file) && isExecutable(file));
-        if (match) return match;
+        for (const name of fs.readdirSync(dir)) {
+            if (!/photocraft.*\.appimage$/i.test(name)) continue;
+            const file = path.join(dir, name);
+            if (!isFile(file) || !isExecutable(file)) continue;
+            const mtimeMs = fs.statSync(file).mtimeMs;
+            if (!best || mtimeMs > best.mtimeMs || (mtimeMs === best.mtimeMs && file < best.file)) {
+                best = { file, mtimeMs };
+            }
+        }
     } catch {
         // ~/AppImages does not exist.
     }
 
-    return null;
+    return best?.file ?? null;
 }
 
 // Find the desktop app (not this Node process or the extracted CLI) through
@@ -181,9 +186,15 @@ function readIntegrations() {
         if (!match) continue;
 
         let value = match[2].trim();
-        if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
-        else if (value === "true" || value === "false") value = value === "true";
-        else if (/^-?\d+$/.test(value)) value = Number(value);
+        const quoted = /^"((?:[^"\\]|\\.)*)"/.exec(value);
+        if (quoted) {
+            value = quoted[1].replace(/\\(.)/g, "$1");
+        } else {
+            // Drop a trailing inline comment (`key = value # note`).
+            value = value.split(/\s+#/)[0].trim();
+            if (value === "true" || value === "false") value = value === "true";
+            else if (/^-?\d+$/.test(value)) value = Number(value);
+        }
         settings[match[1]] = value;
     }
 
@@ -213,15 +224,40 @@ function clearConnection() {
 function cacheIsFresh(cli, appImage) {
     if (!isFile(cli) || !isExecutable(cli)) return false;
     if (!appImage) return true;
+    const meta = readJson(CLI_META);
+    if (!meta || meta.appImage !== appImage) return false;
     try {
-        return fs.statSync(cli).mtimeMs >= fs.statSync(appImage).mtimeMs;
+        const stat = fs.statSync(appImage);
+        return meta.size === stat.size && meta.mtimeMs === stat.mtimeMs;
     } catch {
         return false;
     }
 }
 
+// Remove extraction temp dirs orphaned by a killed run (older than an hour,
+// so a concurrent live extraction is never swept).
+function sweepExtractDirs() {
+    let entries;
+    try {
+        entries = fs.readdirSync(CACHE_DIR);
+    } catch {
+        return;
+    }
+    const cutoff = Date.now() - 3_600_000;
+    for (const entry of entries) {
+        if (!entry.startsWith("extract-")) continue;
+        const dir = path.join(CACHE_DIR, entry);
+        try {
+            if (fs.statSync(dir).mtimeMs < cutoff) fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+            // Already gone.
+        }
+    }
+}
+
 function extractCli(appImage) {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
+    sweepExtractDirs();
     const temporary = fs.mkdtempSync(path.join(CACHE_DIR, "extract-"));
 
     try {
@@ -248,6 +284,11 @@ function extractCli(appImage) {
         fs.copyFileSync(extracted, staged);
         fs.chmodSync(staged, 0o755);
         fs.renameSync(staged, CLI_CACHE);
+        const stat = fs.statSync(appImage);
+        fs.writeFileSync(
+            CLI_META,
+            `${JSON.stringify({ appImage, size: stat.size, mtimeMs: stat.mtimeMs })}\n`,
+        );
         log(`cached photocraft-cli at ${CLI_CACHE}`);
         return CLI_CACHE;
     } finally {
@@ -356,6 +397,21 @@ function probeControl(port, timeout = 1500) {
     });
 }
 
+// A usable control token is exactly 64 hex digits. An empty or stale token
+// file must not be mistaken for credentials: the bridge CLI would only fail
+// its auth handshake later with a cryptic error.
+function tokenLooksValid(token) {
+    return typeof token === "string" && /^[0-9a-fA-F]{64}$/.test(token.trim());
+}
+
+function tokenFileUsable(file) {
+    try {
+        return tokenLooksValid(fs.readFileSync(file, "utf8"));
+    } catch {
+        return false;
+    }
+}
+
 function tokenFileFor(port, record) {
     const explicit = process.env.PHOTOCRAFT_CONTROL_TOKEN_FILE;
     if (explicit) return expandHome(explicit);
@@ -380,9 +436,13 @@ async function resolveControl() {
         if (!(await isPortOpen(port))) continue;
         if (!(await probeControl(port))) continue;
 
-        const token = process.env.PHOTOCRAFT_CONTROL_TOKEN;
+        const envToken = process.env.PHOTOCRAFT_CONTROL_TOKEN;
+        const token = tokenLooksValid(envToken) ? envToken.trim() : null;
+        if (envToken && !token) {
+            log("PHOTOCRAFT_CONTROL_TOKEN is not 64 hex digits; ignoring it");
+        }
         const tokenFile = tokenFileFor(port, record);
-        if (!token && !isFile(tokenFile)) continue;
+        if (!token && !tokenFileUsable(tokenFile)) continue;
         return { port, token, tokenFile: token ? null : tokenFile };
     }
 
@@ -612,7 +672,7 @@ async function appStatus() {
             ? {
                   tokenFile: control.tokenFile,
                   tokenFileExists: control.tokenFile
-                      ? isFile(control.tokenFile)
+                      ? tokenFileUsable(control.tokenFile)
                       : Boolean(control.token),
               }
             : null,
@@ -741,7 +801,7 @@ async function appLaunch(args = {}) {
     const deadline = Date.now() + waitMs;
     let ready = false;
     while (!exited && Date.now() < deadline) {
-        if (isFile(tokenFile) && (await isPortOpen(port))) {
+        if (tokenFileUsable(tokenFile) && (await isPortOpen(port))) {
             if (await probeControl(port)) {
                 ready = true;
                 break;
@@ -909,7 +969,6 @@ async function main() {
     }
 
     const child = spawn(state.cli, args, { stdio: ["pipe", "pipe", "inherit"] });
-    let queue = Promise.resolve();
 
     child.stdin.on("error", () => {
         // The child exited; its "exit" handler ends this process.
@@ -931,83 +990,68 @@ async function main() {
         crlfDelay: Infinity,
     });
 
+    // Forwarded requests are handled synchronously in line order (so their
+    // relative order reaches the CLI untouched); local lifecycle tools run
+    // off to the side and answer by id, so a slow photocraft_launch wait can
+    // no longer block every other request behind it.
     childInput.on("line", (line) => {
-        queue = queue
-            .then(async () => {
-                if (!line.trim()) return;
+        if (!line.trim()) return;
 
-                let message;
-                try {
-                    message = JSON.parse(line);
-                } catch {
-                    forwardRaw(line);
-                    return;
-                }
+        let message;
+        try {
+            message = JSON.parse(line);
+        } catch {
+            forwardRaw(line);
+            return;
+        }
 
-                // Notifications (no id) are forwarded untouched.
-                if (message.id === undefined || message.id === null) {
-                    forward(message);
-                    return;
-                }
+        // Notifications (no id) are forwarded untouched.
+        if (message.id === undefined || message.id === null) {
+            forward(message);
+            return;
+        }
 
-                if (message.method === "tools/call") {
-                    const name = message.params?.name;
-                    const args = message.params?.arguments ?? {};
+        if (message.method === "tools/call") {
+            const name = message.params?.name;
+            const args = message.params?.arguments ?? {};
 
-                    if (name === "photocraft_status") {
-                        try {
-                            sendLocalResult(message.id, await appStatus());
-                        } catch (error) {
-                            sendLocalError(message.id, error);
-                        }
-                        return;
-                    }
+            const local =
+                name === "photocraft_status"
+                    ? () => appStatus()
+                    : name === "photocraft_launch"
+                      ? () => appLaunch(args)
+                      : name === "photocraft_quit"
+                        ? () => appQuit()
+                        : null;
+            if (local) {
+                Promise.resolve()
+                    .then(local)
+                    .then((value) => sendLocalResult(message.id, value))
+                    .catch((error) => sendLocalError(message.id, error));
+                return;
+            }
 
-                    if (name === "photocraft_launch") {
-                        try {
-                            sendLocalResult(message.id, await appLaunch(args));
-                        } catch (error) {
-                            sendLocalError(message.id, error);
-                        }
-                        return;
-                    }
-
-                    if (name === "photocraft_quit") {
-                        try {
-                            sendLocalResult(message.id, await appQuit());
-                        } catch (error) {
-                            sendLocalError(message.id, error);
-                        }
-                        return;
-                    }
-
-                    if (name === "command_list") {
-                        if (args.id === undefined && args.compact === undefined) {
-                            message.params = {
-                                ...message.params,
-                                arguments: { ...args, compact: true },
-                            };
-                            if (!state.compactNotice) {
-                                log(
-                                    "defaulting command_list to compact rows; pass compact:false or an id for full rows",
-                                );
-                                state.compactNotice = true;
-                            }
-                        }
+            if (name === "command_list") {
+                if (args.id === undefined && args.compact === undefined) {
+                    message.params = {
+                        ...message.params,
+                        arguments: { ...args, compact: true },
+                    };
+                    if (!state.compactNotice) {
+                        log(
+                            "defaulting command_list to compact rows; pass compact:false or an id for full rows",
+                        );
+                        state.compactNotice = true;
                     }
                 }
+            }
+        }
 
-                forward(message);
-            })
-            .catch((error) => {
-                log(`request failed: ${error instanceof Error ? error.message : String(error)}`);
-            });
+        forward(message);
     });
 
     childInput.on("close", () => {
-        queue.finally(() => {
-            if (!child.stdin.destroyed) child.stdin.end();
-        });
+        if (!child.stdin.destroyed) child.stdin.end();
     });
 
     const childOutput = readline.createInterface({
