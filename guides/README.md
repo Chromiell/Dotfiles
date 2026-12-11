@@ -41,3 +41,7 @@ stow guides
 
 `~/Documents/Guides` then becomes a symlink to this module, while `~/Documents`
 itself stays a real directory where `scripts` and your own files can coexist.
+
+This file was touched by the `opencode-issue` smoke test to verify the automated issue-to-pull-request workflow end to end.
+
+<!-- opencode-issue-smoke-test -->
