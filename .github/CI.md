@@ -152,6 +152,43 @@ runs — normal pushes and pull requests are unaffected.
 
 ---
 
+## 🤖 OpenCode Workflows
+
+Two workflows run OpenCode (`opencode run --standalone`, pinned CLI) in
+GitHub Actions. Both are inert until the `OPENCODE_API_KEY` secret (an
+OpenCode Go key for *this* repository) is set, and both default to the
+`opencode-go/deepseek-v4.1-flash` model, overridable with the
+`OPENCODE_MODEL` repository variable.
+
+- **`opencode-review.yml`** reviews pull requests and posts the verdict
+  as a comment. Automatic runs happen only for Dependabot PRs (which
+  here only bump the Actions pins in this directory's workflows). The
+  repository owner can also trigger a review on any PR by commenting
+  `@opencode ...` on it — the comment text becomes a review-focus
+  instruction — or manually via **Run workflow**. A separate,
+  deterministic job then auto-merges only when the verdict is approve,
+  the author is `dependabot[bot]`, the bump is patch/minor (patch only
+  for 0.x), and every status check passes. Doubtful PRs are labelled
+  `needs-human-input` and never merged. The review job itself holds a
+  read-only token, so the agent cannot comment, approve, or merge.
+- **`opencode-issue.yml`** implements owner-authored issues. Only
+  issues opened by the repository owner whose title or body contains
+  `@opencode` trigger it (manual re-runs via **Run workflow** with an
+  issue number are also possible); everyone else's issues spend no AI
+  credits. The agent reads `AGENTS.md`, implements the request on an
+  `opencode/issue-<number>-<slug>` branch without executing any install
+  or Stow scripts (syntax/lint checks only), and opens a pull request
+  for human review. It never merges. A deterministic guard step deletes
+  any branch that touches `.github/workflows/`; ambiguous or unsafe
+  requests get a clarifying comment on the issue instead of a branch.
+
+An optional `MERGE_TOKEN` secret (fine-grained PAT with contents,
+pull-requests, and issues write on this repository) makes branches and
+PRs created by these workflows trigger the usual CI/review runs; with
+the default `GITHUB_TOKEN` they do not start follow-up workflows.
+
+---
+
 ## 🚀 Running the Checks Locally
 
 Each check can be reproduced locally; the commands mirror the workflow steps:
