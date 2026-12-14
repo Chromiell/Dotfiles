@@ -112,6 +112,23 @@ if [[ -x "$deja_bin" ]]; then
         unset deja_wait
     fi
     [[ -r "$deja_init" ]] && source "$deja_init"
+
+    # Compatibility shim for zsh-autocomplete: its async completion callback
+    # restores the region_highlight snapshot taken when the async cycle
+    # started (before Deja's async fetch painted the ghost), then re-applies
+    # only zsh-autosuggestions' highlight via _zsh_autosuggest_highlight_apply.
+    # Deja defines no such function, so the restore deleted Deja's fg=8 entry
+    # and the ghost repainted in the default (white) foreground until the next
+    # keystroke. Fill that hook for Deja; the reset first keeps it idempotent
+    # when the snapshot already contained the ghost entry. Skipped when real
+    # zsh-autosuggestions (or a future Deja) already provides the function.
+    if (( ${+functions[_deja_highlight_apply]} && ! ${+functions[_zsh_autosuggest_highlight_apply]} )); then
+        _zsh_autosuggest_highlight_apply() {
+            _deja_highlight_reset
+            _deja_highlight_apply
+            return 0
+        }
+    fi
 fi
 
 # Load terminal capability names before using the $terminfo parameter.
