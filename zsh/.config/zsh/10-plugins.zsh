@@ -12,6 +12,17 @@ fi
 
 source "$znap_dir/znap.zsh"
 
+# Disable zsh-autocomplete's async module before it loads: that module is
+# what lists completions in real time as soon as typing pauses (~0.05s if at
+# least one character matches), which made the menu pop up unprompted on
+# every keystroke. The plugin checks ':autocomplete:<module>' enabled at
+# load time (Functions/Init/.autocomplete__main), so this must precede the
+# znap loop below. The other modules (compinit, config, widgets,
+# key-bindings, recent-dirs) still load, so completion stays available
+# synchronously via the Tab/Shift-Tab menu-select bindings at the end of
+# this file, and Deja's ghost-text suggestions are unaffected.
+zstyle ':autocomplete:async' enabled no
+
 typeset -a plugins=(
     marlonrichert/zsh-autocomplete
     zsh-users/zsh-history-substring-search
