@@ -1,10 +1,10 @@
 #!/bin/bash
 
 # Refresh the package list
-sudo apt update >/dev/null 2>&1
+sudo apt-get update >/dev/null 2>&1
 
-# Check for available upgrades
-UPDATES=$(apt list --upgradable 2>/dev/null | grep -v "Listing..." | wc -l)
+# Check for available upgrades by simulating an upgrade and counting packages to be installed
+UPDATES=$(apt-get -s upgrade 2>/dev/null | grep -c '^Inst ')
 
 # Determine script and data directories
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
