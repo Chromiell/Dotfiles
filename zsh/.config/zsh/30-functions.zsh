@@ -752,7 +752,8 @@ ffile() {
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
         echo "  --sudo       Read the searched files as root."
-        echo "  -d           Search directories instead of files."
+        echo "  -f           Search files only."
+        echo "  -d           Search directories only."
         return 0
     fi
 
@@ -784,6 +785,12 @@ ffile() {
                 ;;
             --sudo)
                 use_sudo=1
+                shift
+                ;;
+            -f)
+                search_dirs=0
+                fd_type_opts=(-t f)
+                find_type_opts=(-type f)
                 shift
                 ;;
             -d)
@@ -875,7 +882,8 @@ frfile() {
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
         echo "  --sudo       Read the searched files as root."
-        echo "  -d           Search directories instead of files."
+        echo "  -f           Search files only."
+        echo "  -d           Search directories only."
         return 0
     fi
 
@@ -907,6 +915,12 @@ frfile() {
                 ;;
             --sudo)
                 use_sudo=1
+                shift
+                ;;
+            -f)
+                search_dirs=0
+                fd_type_opts=(-t f)
+                find_type_opts=(-type f)
                 shift
                 ;;
             -d)
