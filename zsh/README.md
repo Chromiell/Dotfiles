@@ -86,13 +86,13 @@ other modules can consume them through environment substitution:
 
 | Variable | Used by | Purpose |
 | :--- | :--- | :--- |
-| `CODESTRAL_API_KEY` | [`neovim`](../neovim) | Mistral **Codestral** provider for inline AI suggestions (`minuet-ai.nvim`, `codestral-latest`). |
-| `GEMINI_API_KEY` | [`neovim`](../neovim) | Google **Gemini** provider for inline AI suggestions (`minuet-ai.nvim`, `gemini-3.5-flash-lite`) and CodeCompanion chat (`gemini-3.6-flash`). |
+| `CODESTRAL_API_KEY` | [`neovim`](../neovim) | Mistral **Codestral** and **Devstral** adapters for CodeCompanion. |
+| `GEMINI_API_KEY` | [`neovim`](../neovim) | Google **Gemini** adapter for CodeCompanion chat (`gemini-3.6-flash`). |
 | `EXA_API_KEY` | [`opencode`](../opencode) | Exa web search MCP server, referenced as `{env:EXA_API_KEY}` in `opencode.jsonc`. |
 
-The Neovim plugins read these variables by name in
-`lua/plugins/inline-suggestions.lua` (`api_key = "CODESTRAL_API_KEY"` /
-`"GEMINI_API_KEY"`) and `lua/plugins/codecompanion.lua`.
+Neovim reads these variables by name in `lua/plugins/codecompanion.lua`. Inline
+suggestions use GitHub Copilot, which needs no API key (sign in with
+`:CopilotSignIn`).
 
 Example:
 

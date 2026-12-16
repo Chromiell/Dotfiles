@@ -14,6 +14,7 @@ This guide assumes you are using Debian as your base distribution. If you are us
 - [7. Exporting the nvim, yazi and lazygit binary](#-7-exporting-the-nvim-yazi-and-lazygit-binary)
 - [8. Real File Icons (real-icons.nvim)](#-8-real-file-icons-real-iconsnvim)
 - [9. Laravel support (laravel.nvim)](#-9-laravel-support-laravelnvim)
+- [10. Inline suggestions (GitHub Copilot)](#-10-inline-suggestions-github-copilot)
 
 ---
 
@@ -157,3 +158,14 @@ File and folder icons are rendered as **real terminal images** through the Kitty
 - **`gd` on Laravel symbols (config extension):** `gd` is LazyVim's definition jump, extended in `lua/config/functions.lua` (section 7) for what Intelephense cannot follow. When a symbol only resolves into a generated `_ide_helper.php` stub (facade methods and runtime macros registered with `Http::macro()`, `Str::macro()`, …), the `@see` hint ide-helper writes is followed: a macro lands on its `macro('name', …)` registration inside the service provider, a proxied method on its declaration. Model stubs (`_ide_helper_models.php`) always resolve to the real model in `app/**/<Model>.php`: a class reference lands on its class declaration, a property on its accessor (or on the class declaration when the model has no accessor — the old `<leader>cj` behaviour). The generated model stub itself is never opened. When Intelephense returns no definition at all for a magic attribute on a chained receiver (`Product::find(...)?->is_elearning`), the `getIsElearningAttribute()` accessor is located directly in the app. When it loses the receiver's type altogether because the variable was assigned from a magic Eloquent static (`$customer = Customer::where(...)->first()`), the class is inferred from an `@var`, a typed parameter/property, or the nearest `$var = new Class` / `$var = Class::` assignment, and the method is opened on that class (otherwise a method declared exactly once under `app/` is accepted). Namespaces are mapped through the PSR-4 maps of `composer.json` and `vendor/composer/autoload_psr4.php` (no PHP process involved); other unresolved ide-helper symbols open the stub itself, exactly like the stock jump.
 - **Pickers & completion:** pickers are backed by **snacks.picker** (this config's primary picker); the completion source plugs into **blink.cmp** automatically.
 - **Requirements:** `ripgrep` and `jq` (already installed in section 5), the `php` + `json` Tree-sitter parsers (`php` is added to `ensure_installed` in `lua/plugins/laravel.lua`), `nui.nvim` / `plenary.nvim` / `nvim-nio` (declared as dependencies), and a **writable `vendor/`** in each project — the plugin generates small server-side helper files there. Generated `_ide_helper*.php` stubs from `barryvdh/laravel-ide-helper` are what the `gd` stub resolution parses. Verify the setup with `:checkhealth laravel`.
+
+---
+
+## 🤖 10. Inline suggestions (GitHub Copilot)
+
+Inline suggestions come from GitHub Copilot (the free plan is enough). They are configured in `lua/plugins/inline-suggestions.lua` and implemented by `lua/config/copilot_source.lua`, a `blink.cmp` source that talks to `copilot-language-server` directly.
+
+- **Usage:** press `<M-a>` in insert mode to request up to 3 suggestions. They are listed in the completion menu with the selected one previewed as ghost text: `<C-n>` / `<C-p>` to choose, `<Tab>` to accept. Copilot often returns the same text more than once; duplicates are merged, so fewer than 3 may show.
+- **Manual only:** nothing is requested while typing, because every request uses the free monthly allowance. One `<M-a>` is one request, or two when the first one comes back empty or hangs for 5 seconds.
+- **Setup:** Mason installs `copilot-language-server` (it needs `nodejs`, installed in section 5). Run `:CopilotSignIn` once per machine; the session is stored in `~/.config/github-copilot`.
+- **Why no Copilot plugin:** the language server refuses any position followed by more than closing punctuation, and it returns empty completions when the real buffer is open in it. Plugins such as `copilot.lua` therefore only work at the end of a line. The source sends a temporary copy of the buffer instead, with the text after the cursor moved to the next line. For the same reason the regular `copilot` LSP server is disabled.
