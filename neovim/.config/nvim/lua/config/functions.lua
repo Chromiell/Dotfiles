@@ -355,7 +355,7 @@ end
 --- Decode a PHP `serialize()` payload into an ordered intermediate tree.
 --- Scalars stay plain; arrays/objects become `{ type = ..., entries = { ... } }`
 --- so key order (which Lua tables cannot preserve) survives into the JSON.
-local function php_unserialize(text)
+local function php_unserialize(text, allow_trailing)
     local pos = 1
     local text_length = #text
     local refs = {}
@@ -563,6 +563,242 @@ local function php_unserialize(text)
     end
 
     local value = parse_value()
+    if not allow_trailing and pos <= text_length then
+        fail("trailing data")
+    end
+    return value, pos
+end
+
+--- Unserialize a PHP payload, also unwrapping a string that is itself a
+--- serialized array/object (doubly serialized database values, e.g.
+--- `s:54304:"O:36:\"...":23:{...}";`).
+local function php_unserialize_deep(text, depth)
+    depth = depth or 0
+    local value = php_unserialize(text)
+    if type(value) == "string" and depth < 8 and value:match("^[aOC]:") then
+        local ok, nested = pcall(php_unserialize_deep, value, depth + 1)
+        if ok then
+            return nested
+        end
+    end
+    return value
+end
+
+local simple_json_escapes = {
+    ['"'] = '"',
+    ["\\"] = "\\",
+    ["/"] = "/",
+    b = "\b",
+    f = "\f",
+    n = "\n",
+    r = "\r",
+    t = "\t",
+}
+
+--- Decode a JSON string literal, tolerating stray backslashes (for example a
+--- PHP namespace such as `App\Domain` pasted with single backslashes).
+local function decode_json_string(raw)
+    local ok, decoded = pcall(vim.json.decode, raw)
+    if ok and type(decoded) == "string" then
+        return decoded
+    end
+
+    local body = raw:sub(2, -2)
+    local result = {}
+    local index = 1
+    while index <= #body do
+        local char = body:sub(index, index)
+        if char ~= "\\" then
+            result[#result + 1] = char
+            index = index + 1
+        else
+            local next_char = body:sub(index + 1, index + 1)
+            if next_char == "u" then
+                local hex = body:sub(index + 2, index + 5)
+                local code = hex:match("^%x%x%x%x$") and tonumber(hex, 16)
+                if code then
+                    if code >= 0xD800 and code <= 0xDBFF and body:sub(index + 6, index + 7) == "\\u" then
+                        local low = tonumber(body:sub(index + 8, index + 11), 16)
+                        if low and low >= 0xDC00 and low <= 0xDFFF then
+                            code = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+                            index = index + 6
+                        end
+                    end
+                    result[#result + 1] = vim.fn.nr2char(code)
+                    index = index + 6
+                else
+                    result[#result + 1] = "\\u"
+                    index = index + 2
+                end
+            elseif simple_json_escapes[next_char] then
+                result[#result + 1] = simple_json_escapes[next_char]
+                index = index + 2
+            else
+                -- Preserve the backslash for unknown escapes (`\D` -> `\D`).
+                result[#result + 1] = "\\" .. next_char
+                index = index + 2
+            end
+        end
+    end
+    return table.concat(result)
+end
+
+--- Parse JSON text into the same ordered tree format as `php_unserialize`,
+--- decoding any string value that contains a PHP `serialize()` payload
+--- (e.g. a Laravel queue payload's `data.command` field).
+local function json_parse(text)
+    local pos = 1
+    local text_length = #text
+
+    local function fail(message)
+        error(("invalid JSON at byte %d: %s"):format(pos, message), 0)
+    end
+
+    local function skip_ws()
+        pos = text:find("[^ \t\r\n]", pos) or text_length + 1
+    end
+
+    local function is_closing_quote(is_key)
+        local probe = pos + 1
+        while probe <= text_length do
+            local char = text:sub(probe, probe)
+            if char == " " or char == "\t" or char == "\r" or char == "\n" then
+                probe = probe + 1
+            else
+                break
+            end
+        end
+        if probe > text_length then
+            return true
+        end
+        local next_char = text:sub(probe, probe)
+        if is_key then
+            return next_char == ":"
+        end
+        return next_char == "," or next_char == "}" or next_char == "]"
+    end
+
+    local function parse_string(is_key)
+        if text:sub(pos, pos) ~= '"' then
+            fail("expected string")
+        end
+        local start = pos
+        pos = pos + 1
+        while pos <= text_length do
+            local char = text:sub(pos, pos)
+            if char == "\\" then
+                pos = pos + 2
+            elseif char == '"' and is_closing_quote(is_key) then
+                pos = pos + 1
+                return decode_json_string(text:sub(start, pos - 1))
+            else
+                pos = pos + 1
+            end
+        end
+        fail("unterminated string")
+    end
+
+    local function parse_number()
+        local raw = text:sub(pos):match("^-?%d+%.?%d*[eE]?[+-]?%d*")
+        if not raw or not tonumber(raw) then
+            fail("invalid number")
+        end
+        pos = pos + #raw
+        return { type = "number", raw = raw }
+    end
+
+    local parse_value
+
+    parse_value = function()
+        skip_ws()
+        local char = text:sub(pos, pos)
+
+        if char == '"' then
+            local str = parse_string(false)
+            local ok, php_value = pcall(php_unserialize_deep, str)
+            if ok then
+                return php_value
+            end
+            return str
+        end
+
+        if char == "{" then
+            pos = pos + 1
+            local entries = {}
+            skip_ws()
+            if text:sub(pos, pos) == "}" then
+                pos = pos + 1
+                return { type = "object", entries = entries }
+            end
+            while true do
+                skip_ws()
+                local key = parse_string(true)
+                skip_ws()
+                if text:sub(pos, pos) ~= ":" then
+                    fail("expected ':'")
+                end
+                pos = pos + 1
+                entries[#entries + 1] = { key = key, value = parse_value() }
+                skip_ws()
+                char = text:sub(pos, pos)
+                if char == "," then
+                    pos = pos + 1
+                elseif char == "}" then
+                    pos = pos + 1
+                    break
+                else
+                    fail("expected ',' or '}'")
+                end
+            end
+            return { type = "object", entries = entries }
+        end
+
+        if char == "[" then
+            pos = pos + 1
+            local entries = {}
+            skip_ws()
+            if text:sub(pos, pos) == "]" then
+                pos = pos + 1
+                return { type = "array", entries = entries }
+            end
+            while true do
+                entries[#entries + 1] = { key = #entries, value = parse_value() }
+                skip_ws()
+                char = text:sub(pos, pos)
+                if char == "," then
+                    pos = pos + 1
+                elseif char == "]" then
+                    pos = pos + 1
+                    break
+                else
+                    fail("expected ',' or ']'")
+                end
+            end
+            return { type = "array", entries = entries }
+        end
+
+        if text:sub(pos, pos + 3) == "true" then
+            pos = pos + 4
+            return true
+        end
+        if text:sub(pos, pos + 4) == "false" then
+            pos = pos + 5
+            return false
+        end
+        if text:sub(pos, pos + 3) == "null" then
+            pos = pos + 4
+            return vim.NIL
+        end
+
+        if char == "-" or char:match("%d") then
+            return parse_number()
+        end
+
+        fail(("unexpected character %q"):format(char))
+    end
+
+    local value = parse_value()
+    skip_ws()
     if pos <= text_length then
         fail("trailing data")
     end
@@ -660,12 +896,226 @@ local function json_encode(value)
     return encode(value, 0)
 end
 
+--- Decode the quoted byte string used by Redis `SET` output (for example
+--- `~/test-unserialize`): `\xHH` becomes a byte and `\"` a quote; any other
+--- backslash is a literal backslash rather than an escape introducer.
+local function unescape_quoted_bytes(text)
+    local result = {}
+    local index = 1
+    while index <= #text do
+        local char = text:sub(index, index)
+        if char == "\\" then
+            local next_char = text:sub(index + 1, index + 1)
+            local hex = text:sub(index + 2, index + 3)
+            if next_char == "x" and #hex == 2 and hex:match("^%x%x$") then
+                result[#result + 1] = string.char(tonumber(hex, 16))
+                index = index + 4
+            elseif next_char == '"' then
+                result[#result + 1] = '"'
+                index = index + 2
+            else
+                result[#result + 1] = "\\"
+                index = index + 1
+            end
+        else
+            result[#result + 1] = char
+            index = index + 1
+        end
+    end
+    return table.concat(result)
+end
+
+--- Fallback byte-string decoder for standard C/Redis escaping (`\\`, `\n`,
+--- `\t`, `\xHH`, …).
+local function unescape_standard_bytes(text)
+    local simple = {
+        n = "\n",
+        r = "\r",
+        t = "\t",
+        b = "\b",
+        a = "\a",
+        ['"'] = '"',
+        ["\\"] = "\\",
+    }
+    local result = {}
+    local index = 1
+    while index <= #text do
+        local char = text:sub(index, index)
+        if char == "\\" then
+            local next_char = text:sub(index + 1, index + 1)
+            local hex = text:sub(index + 2, index + 3)
+            if next_char == "x" and #hex == 2 and hex:match("^%x%x$") then
+                result[#result + 1] = string.char(tonumber(hex, 16))
+                index = index + 4
+            elseif simple[next_char] then
+                result[#result + 1] = simple[next_char]
+                index = index + 2
+            else
+                result[#result + 1] = "\\" .. next_char
+                index = index + 2
+            end
+        else
+            result[#result + 1] = char
+            index = index + 1
+        end
+    end
+    return table.concat(result)
+end
+
+local function run_stdin_filter(cmd, input)
+    local ok, proc = pcall(vim.system, cmd, { stdin = input })
+    if not ok then
+        return nil, tostring(proc)
+    end
+    local completed = proc:wait()
+    if completed.code ~= 0 then
+        local message = completed.stderr and vim.trim(completed.stderr) or ""
+        return nil, message ~= "" and message or "decompression failed"
+    end
+    return completed.stdout
+end
+
+local zstd_magic = string.char(0x28, 0xb5, 0x2f, 0xfd)
+local gzip_magic = string.char(0x1f, 0x8b)
+
+--- Decompress zstd, gzip or zlib bytes; other input is returned unchanged.
+local function decompress_bytes(raw)
+    if raw:sub(1, 4) == zstd_magic then
+        return run_stdin_filter({ "zstd", "-q", "-d", "-c" }, raw)
+    end
+
+    if raw:sub(1, 2) == gzip_magic then
+        return run_stdin_filter({
+            "python3",
+            "-c",
+            "import sys, gzip; sys.stdout.buffer.write(gzip.decompress(sys.stdin.buffer.read()))",
+        }, raw)
+    end
+
+    local first, second = raw:byte(1, 2)
+    if first and second and first % 16 == 8 and (first * 256 + second) % 31 == 0 then
+        return run_stdin_filter({
+            "python3",
+            "-c",
+            "import sys, zlib; sys.stdout.buffer.write(zlib.decompress(sys.stdin.buffer.read()))",
+        }, raw)
+    end
+
+    return raw
+end
+
+--- Parse PHP's default session serialization (`key|serialized_value` pairs)
+--- into an ordered tree.
+local function php_session_to_tree(text)
+    local entries = {}
+    local index = 1
+    local total = #text
+    while index <= total do
+        local bar = text:find("|", index, true)
+        if not bar then
+            return nil, ("invalid PHP session data at byte %d: expected '|'"):format(index)
+        end
+        local key = text:sub(index, bar - 1)
+        if key == "" then
+            return nil, ("invalid PHP session data at byte %d: empty key"):format(index)
+        end
+        local remainder = text:sub(bar + 1)
+        local ok, value, next_pos = pcall(php_unserialize, remainder, true)
+        if not ok then
+            return nil, ("invalid PHP session value for %q: %s"):format(key, tostring(value))
+        end
+        if type(value) == "string" and value:match("^[aOC]:") then
+            local nested_ok, nested = pcall(php_unserialize_deep, value)
+            if nested_ok then
+                value = nested
+            end
+        end
+        entries[#entries + 1] = { key = key, value = value }
+        index = bar + next_pos
+    end
+    if #entries == 0 then
+        return nil, "empty PHP session data"
+    end
+    return { type = "object", entries = entries }
+end
+
+--- Decode JSON, PHP serialize() or PHP session data into the ordered tree.
+local function decode_structured(text)
+    text = text:match("^%s*(.-)%s*$")
+    if text == "" then
+        return nil, "empty input"
+    end
+
+    local first = text:sub(1, 1)
+    if first == "{" or first == "[" then
+        local ok, value = pcall(json_parse, text)
+        if not ok then
+            return nil, "JSON decode failed: " .. tostring(value)
+        end
+        return value
+    end
+
+    if text:match("^N;") or text:match("^[abidsOCERr]:") then
+        local ok, value = pcall(php_unserialize_deep, text)
+        if not ok then
+            return nil, "PHP unserialize failed: " .. tostring(value)
+        end
+        return value
+    end
+
+    if text:find("|", 1, true) then
+        local node, err = php_session_to_tree(text)
+        if not node then
+            return nil, "PHP session decode failed: " .. tostring(err)
+        end
+        return node
+    end
+
+    local ok, value = pcall(php_unserialize_deep, text)
+    if ok then
+        return value
+    end
+    return nil, "PHP unserialize failed: " .. tostring(value)
+end
+
 --- Convert a PHP `serialize()` string to pretty-printed JSON.
+--- Also accepts JSON containing PHP serialized strings (for example a Laravel
+--- queue payload whose `data.command` field is serialized) and decodes those
+--- strings into JSON values. Redis `SET "key" "escaped-bytes"` values whose
+--- payload is compressed (zstd/zlib/gzip) PHP session data are unwrapped too.
 --- Returns the JSON string, or `nil` plus an error message.
 function M.php_unserialize_to_json(text)
-    local ok, value = pcall(php_unserialize, text)
-    if not ok then
-        return nil, "PHP unserialize failed: " .. tostring(value)
+    text = text:match("^%s*(.-)%s*$")
+    local set_body = text:match('^%s*SET%s+"[^"]*"%s+"([%s%S]*)"%s*$')
+    local value, err
+
+    if set_body then
+        local raw = unescape_quoted_bytes(set_body)
+        local decompressed, decompress_err = decompress_bytes(raw)
+        if decompressed then
+            value, err = decode_structured(decompressed)
+        else
+            err = "decompression failed: " .. tostring(decompress_err)
+        end
+
+        if not err then
+            local fallback = unescape_standard_bytes(set_body)
+            if fallback ~= raw then
+                local fallback_bytes = decompress_bytes(fallback)
+                if fallback_bytes then
+                    local fallback_value, fallback_err = decode_structured(fallback_bytes)
+                    if not fallback_err then
+                        value, err = fallback_value, nil
+                    end
+                end
+            end
+        end
+    else
+        value, err = decode_structured(text)
+    end
+
+    if err then
+        return nil, err
     end
 
     local encoded_ok, json = pcall(json_encode, value)
