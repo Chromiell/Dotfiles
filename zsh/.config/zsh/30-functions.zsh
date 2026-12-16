@@ -445,14 +445,90 @@ hl() {
     command rg --passthru --color=always "${color_opt[@]}" "${rg_opts[@]}" -- "$pattern" "${targets[@]}"
 }
 
-# Search files in the current directory or specified path for a text pattern.
+# Expand glob expressions passed as search targets into existing paths. Sets the
+# global `reply` array and reports the first unmatched expression.
+_fsearch_resolve_targets() {
+    emulate -L zsh
+    setopt localoptions nullglob
+
+    reply=()
+    local arg
+    local -a expanded
+    for arg in "$@"; do
+        if [[ -e "$arg" ]]; then
+            reply+=("$arg")
+        else
+            expanded=($~arg)
+            if (( ${#expanded} == 0 )); then
+                print -u2 "Path '$arg' not found"
+                return 1
+            fi
+            reply+=("${expanded[@]}")
+        fi
+    done
+}
+
+# Return 0 if a path matches any supplied zsh glob pattern (matched against the
+# full path and its basename).
+_fsearch_is_excluded() {
+    emulate -L zsh
+    local path="$1"
+    shift
+    local pattern
+    for pattern in "$@"; do
+        if [[ "$path" == ${~pattern} || "${path:t}" == ${~pattern} ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Drop NUL-delimited paths from stdin that match any supplied exclusion glob.
+_fsearch_exclude_nul() {
+    emulate -L zsh
+    if (( ! $# )); then
+        command cat
+        return
+    fi
+    local path pattern
+    while IFS= read -r -d '' path; do
+        for pattern in "$@"; do
+            if [[ "$path" == ${~pattern} || "${path:t}" == ${~pattern} ]]; then
+                continue 2
+            fi
+        done
+        printf '%s\0' "$path"
+    done
+}
+
+# Drop newline-delimited paths from stdin that match any supplied exclusion glob.
+_fsearch_exclude_lines() {
+    emulate -L zsh
+    if (( ! $# )); then
+        command cat
+        return
+    fi
+    local line pattern
+    while IFS= read -r line; do
+        for pattern in "$@"; do
+            if [[ "$line" == ${~pattern} || "${line:t}" == ${~pattern} ]]; then
+                continue 2
+            fi
+        done
+        print -r -- "$line"
+    done
+}
+
+# Search files in the current directory or specified paths for a text pattern.
 ftext() {
     if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-        echo "Usage: ftext [options] <pattern> [file_or_dir]"
+        echo "Usage: ftext [options] <pattern> [path_or_glob ...]"
         echo "       ftext --help"
         echo ""
-        echo "Search files in the current directory or specified path for a text pattern."
+        echo "Search files in the current directory or specified paths for a text pattern."
+        echo "Paths may be files, directories, or glob expressions such as '*.txt' or './**/*.md'."
         echo "Options:"
+        echo "  -E <glob>    Exclude files matching the glob (repeatable, quote the glob)."
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
         echo "  --sudo       Read the searched files as root."
@@ -460,17 +536,26 @@ ftext() {
     fi
 
     local use_sudo=0
-    local NO_IGNORE_OPT=""
-    local COLOR_OPT="--color=always"
+    local -a exclude_patterns=()
+    local -a no_ignore_opts=()
+    local -a color_opts=(--color=always)
     local -a _tmp_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -E)
+                if [[ -z "$2" ]]; then
+                    echo "Option -E requires a pattern" >&2
+                    return 1
+                fi
+                exclude_patterns+=("$2")
+                shift 2
+                ;;
             --no-ignore)
-                NO_IGNORE_OPT="--no-ignore"
+                no_ignore_opts=(--no-ignore)
                 shift
                 ;;
             --no-color)
-                COLOR_OPT="--color=never"
+                color_opts=(--color=never)
                 shift
                 ;;
             --sudo)
@@ -486,9 +571,11 @@ ftext() {
     set -- "${_tmp_args[@]}"
 
     if [[ -z "$1" ]]; then
-        echo "Usage: ftext [options] <pattern> [file_or_dir]"
+        echo "Usage: ftext [options] <pattern> [path_or_glob ...]"
         return 1
     fi
+    local pattern="$1"
+    shift
 
     local -a run_as
     if ((use_sudo)); then
@@ -499,56 +586,62 @@ ftext() {
         run_as=(sudo)
     fi
 
-    local target_dir="."
-    if [[ -n "$2" ]]; then
-        if [[ -f "$2" ]]; then
-            case "${_PAGER_PROG}" in
-                batcat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | batcat --style=plain || "${run_as[@]}" grep -iIHn ${COLOR_OPT} -- "$1" "$2" | batcat --style=plain ;;
-                bat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | bat --style=plain || "${run_as[@]}" grep -iIHn ${COLOR_OPT} -- "$1" "$2" | bat --style=plain ;;
-                *) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$2" | less || "${run_as[@]}" grep -iIHn ${COLOR_OPT} -- "$1" "$2" | less ;;
-            esac
-            return $?
-        elif [[ -d "$2" ]]; then
-            target_dir="$2"
-        else
-            echo "Path '$2' not found" >&2
-            return 1
-        fi
+    local -a targets
+    if (( $# )); then
+        _fsearch_resolve_targets "$@" || return 1
+        targets=("${reply[@]}")
+    else
+        targets=(".")
     fi
 
-    case "${_PAGER_PROG}" in
-        batcat)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | batcat --style=plain
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | batcat --style=plain
-            fi
-            ;;
-        bat)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | bat --style=plain
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | bat --style=plain
-            fi
-            ;;
-        *)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r rg --hidden -i -n ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" | less
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f ${NO_IGNORE_OPT} . "$target_dir" | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -type f -print0 | "${run_as[@]}" xargs -0 -r grep -iIHn ${COLOR_OPT} -- "$1" | less
-            fi
-            ;;
+    local target
+    if (( ${#exclude_patterns} )); then
+        local -a filtered_targets
+        for target in "${targets[@]}"; do
+            _fsearch_is_excluded "$target" "${exclude_patterns[@]}" || filtered_targets+=("$target")
+        done
+        targets=("${filtered_targets[@]}")
+    fi
+
+    local pager="${_PAGER_PROG}"
+    local -a pager_opts=()
+    case "$pager" in
+        batcat|bat) pager_opts=(--style=plain) ;;
+        *) pager=less ;;
     esac
+
+    local -a search_cmd
+    if command -v rg >/dev/null 2>&1; then
+        search_cmd=(rg --hidden -i -n "${color_opts[@]}" "${no_ignore_opts[@]}" -- "$pattern")
+    else
+        search_cmd=(grep -iIHn "${color_opts[@]}" -- "$pattern")
+    fi
+
+    {
+        for target in "${targets[@]}"; do
+            if [[ -d "$target" ]]; then
+                if [[ -n "${_FD_PROG}" ]]; then
+                    "${run_as[@]}" "${_FD_PROG}" --hidden -0 -d 1 -t f "${no_ignore_opts[@]}" . "$target"
+                else
+                    "${run_as[@]}" find "$target" -maxdepth 1 -type f -print0
+                fi
+            else
+                printf '%s\0' "$target"
+            fi
+        done
+    } | _fsearch_exclude_nul "${exclude_patterns[@]}" | "${run_as[@]}" xargs -0 -r "${search_cmd[@]}" | "$pager" "${pager_opts[@]}"
 }
 
-# Search recursively from the current directory or specified path for a text pattern.
+# Search recursively from the current directory or specified paths for a text pattern.
 frtext() {
     if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-        echo "Usage: frtext [options] <pattern> [directory]"
+        echo "Usage: frtext [options] <pattern> [path_or_glob ...]"
         echo "       frtext --help"
         echo ""
-        echo "Search recursively from the current directory or specified path for a text pattern."
+        echo "Search recursively from the current directory or specified paths for a text pattern."
+        echo "Paths may be files, directories, or glob expressions such as '*.txt' or './**/*.md'."
         echo "Options:"
+        echo "  -E <glob>    Exclude files matching the glob (repeatable, quote the glob)."
         echo "  --no-ignore  Include files normally ignored by ripgrep."
         echo "  --no-color   Disable colored search output."
         echo "  --sudo       Read the searched files as root."
@@ -556,17 +649,26 @@ frtext() {
     fi
 
     local use_sudo=0
-    local NO_IGNORE_OPT=""
-    local COLOR_OPT="--color=always"
+    local -a exclude_patterns=()
+    local -a no_ignore_opts=()
+    local -a color_opts=(--color=always)
     local -a _tmp_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -E)
+                if [[ -z "$2" ]]; then
+                    echo "Option -E requires a pattern" >&2
+                    return 1
+                fi
+                exclude_patterns+=("$2")
+                shift 2
+                ;;
             --no-ignore)
-                NO_IGNORE_OPT="--no-ignore"
+                no_ignore_opts=(--no-ignore)
                 shift
                 ;;
             --no-color)
-                COLOR_OPT="--color=never"
+                color_opts=(--color=never)
                 shift
                 ;;
             --sudo)
@@ -582,9 +684,11 @@ frtext() {
     set -- "${_tmp_args[@]}"
 
     if [[ -z "$1" ]]; then
-        echo "Usage: frtext [options] <pattern> [directory]"
+        echo "Usage: frtext [options] <pattern> [path_or_glob ...]"
         return 1
     fi
+    local pattern="$1"
+    shift
 
     local -a run_as
     if ((use_sudo)); then
@@ -595,30 +699,56 @@ frtext() {
         run_as=(sudo)
     fi
 
-    local target_dir="."
-    if [[ -n "$2" ]]; then
-        if [[ ! -d "$2" ]]; then
-            echo "Directory '$2' not found" >&2
-            return 1
-        fi
-        target_dir="$2"
+    local -a targets
+    if (( $# )); then
+        _fsearch_resolve_targets "$@" || return 1
+        targets=("${reply[@]}")
+    else
+        targets=(".")
     fi
 
-    case "${_PAGER_PROG}" in
-        batcat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | batcat --style=plain || "${run_as[@]}" grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | batcat --style=plain ;;
-        bat) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | bat --style=plain || "${run_as[@]}" grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | bat --style=plain ;;
-        *) command -v rg >/dev/null 2>&1 && "${run_as[@]}" rg --hidden -i -n -L ${COLOR_OPT} ${NO_IGNORE_OPT} -- "$1" "$target_dir" | less || "${run_as[@]}" grep -iIHRn ${COLOR_OPT} -- "$1" "$target_dir" | less ;;
+    if (( ${#exclude_patterns} )); then
+        local -a filtered_targets
+        local target
+        for target in "${targets[@]}"; do
+            _fsearch_is_excluded "$target" "${exclude_patterns[@]}" || filtered_targets+=("$target")
+        done
+        targets=("${filtered_targets[@]}")
+        (( ${#targets} )) || return 0
+    fi
+
+    local pager="${_PAGER_PROG}"
+    local -a pager_opts=()
+    case "$pager" in
+        batcat|bat) pager_opts=(--style=plain) ;;
+        *) pager=less ;;
     esac
+
+    local -a rg_exclude_opts=()
+    local -a grep_exclude_opts=()
+    local exclude_pattern
+    for exclude_pattern in "${exclude_patterns[@]}"; do
+        rg_exclude_opts+=(--glob "!$exclude_pattern")
+        grep_exclude_opts+=(--exclude="$exclude_pattern" --exclude-dir="$exclude_pattern")
+    done
+
+    if command -v rg >/dev/null 2>&1; then
+        "${run_as[@]}" rg --hidden -i -n -L "${color_opts[@]}" "${no_ignore_opts[@]}" "${rg_exclude_opts[@]}" -- "$pattern" "${targets[@]}" | "$pager" "${pager_opts[@]}"
+    else
+        "${run_as[@]}" grep -iIHRn "${color_opts[@]}" "${grep_exclude_opts[@]}" -- "$pattern" "${targets[@]}" | "$pager" "${pager_opts[@]}"
+    fi
 }
 
-# Find a filename in the current directory or specified directory.
+# Find a filename in the current directory or specified paths.
 ffile() {
     if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-        echo "Usage: ffile [options] <name-pattern> [directory]"
+        echo "Usage: ffile [options] <name-pattern> [path_or_glob ...]"
         echo "       ffile --help"
         echo ""
-        echo "Find a filename in the current directory or specified directory."
+        echo "Find a filename in the current directory or specified paths."
+        echo "Paths may be files, directories, or glob expressions such as '*.txt' or './**/*.md'."
         echo "Options:"
+        echo "  -E <glob>    Exclude files matching the glob (repeatable, quote the glob)."
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
         echo "  --sudo       Read the searched files as root."
@@ -627,19 +757,29 @@ ffile() {
     fi
 
     local use_sudo=0
-    local NO_IGNORE_OPT=""
-    local COLOR_OPT="--color=always"
-    local -a FD_TYPE_OPT
-    local -a FIND_TYPE_OPT
+    local search_dirs=0
+    local -a exclude_patterns=()
+    local -a no_ignore_opts=()
+    local -a color_opts=(--color=always)
+    local -a fd_type_opts=()
+    local -a find_type_opts=()
     local -a _tmp_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -E)
+                if [[ -z "$2" ]]; then
+                    echo "Option -E requires a pattern" >&2
+                    return 1
+                fi
+                exclude_patterns+=("$2")
+                shift 2
+                ;;
             --no-ignore)
-                NO_IGNORE_OPT="--no-ignore"
+                no_ignore_opts=(--no-ignore)
                 shift
                 ;;
             --no-color)
-                COLOR_OPT="--color=never"
+                color_opts=(--color=never)
                 shift
                 ;;
             --sudo)
@@ -647,8 +787,9 @@ ffile() {
                 shift
                 ;;
             -d)
-                FD_TYPE_OPT=(-t d)
-                FIND_TYPE_OPT=(-type d)
+                search_dirs=1
+                fd_type_opts=(-t d)
+                find_type_opts=(-type d)
                 shift
                 ;;
             *)
@@ -660,9 +801,11 @@ ffile() {
     set -- "${_tmp_args[@]}"
 
     if [[ -z "$1" ]]; then
-        echo "Usage: ffile [options] <name-pattern> [directory]"
+        echo "Usage: ffile [options] <name-pattern> [path_or_glob ...]"
         return 1
     fi
+    local pattern="$1"
+    shift
 
     local -a run_as
     if ((use_sudo)); then
@@ -673,48 +816,62 @@ ffile() {
         run_as=(sudo)
     fi
 
-    local target_dir="."
-    if [[ -n "$2" ]]; then
-        if [[ ! -d "$2" ]]; then
-            echo "Directory '$2' not found" >&2
-            return 1
-        fi
-        target_dir="$2"
+    local -a targets
+    if (( $# )); then
+        _fsearch_resolve_targets "$@" || return 1
+        targets=("${reply[@]}")
+    else
+        targets=(".")
     fi
 
-    case "${_PAGER_PROG}" in
-        batcat)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain
-            fi
-            ;;
-        bat)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain
-            fi
-            ;;
-        *)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -maxdepth 1 -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less
-            fi
-            ;;
+    local target
+    if (( ${#exclude_patterns} )); then
+        local -a filtered_targets
+        for target in "${targets[@]}"; do
+            _fsearch_is_excluded "$target" "${exclude_patterns[@]}" || filtered_targets+=("$target")
+        done
+        targets=("${filtered_targets[@]}")
+    fi
+
+    local pager="${_PAGER_PROG}"
+    local -a pager_opts=()
+    case "$pager" in
+        batcat|bat) pager_opts=(--style=plain) ;;
+        *) pager=less ;;
     esac
+
+    local -a filter_cmd
+    if command -v rg >/dev/null 2>&1; then
+        filter_cmd=(rg --hidden -i "${no_ignore_opts[@]}" "${color_opts[@]}" -- "$pattern")
+    else
+        filter_cmd=(grep -i "${color_opts[@]}" -- "$pattern")
+    fi
+
+    {
+        for target in "${targets[@]}"; do
+            if [[ -d "$target" ]]; then
+                if [[ -n "${_FD_PROG}" ]]; then
+                    "${run_as[@]}" "${_FD_PROG}" --hidden -d 1 -i "${fd_type_opts[@]}" "${no_ignore_opts[@]}" -- "$pattern" "$target" 2>/dev/null
+                else
+                    "${run_as[@]}" find "$target" -maxdepth 1 -iname "*$pattern*" "${find_type_opts[@]}" 2>/dev/null
+                fi
+            elif (( ! search_dirs )); then
+                printf '%s\n' "$target"
+            fi
+        done
+    } | _fsearch_exclude_lines "${exclude_patterns[@]}" | "${filter_cmd[@]}" | "$pager" "${pager_opts[@]}"
 }
 
-# Find a filename recursively below the current directory or specified directory.
+# Find a filename recursively below the current directory or specified paths.
 frfile() {
     if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-        echo "Usage: frfile [options] <name-pattern> [directory]"
+        echo "Usage: frfile [options] <name-pattern> [path_or_glob ...]"
         echo "       frfile --help"
         echo ""
-        echo "Find a filename recursively below the current directory or specified directory."
+        echo "Find a filename recursively below the current directory or specified paths."
+        echo "Paths may be files, directories, or glob expressions such as '*.txt' or './**/*.md'."
         echo "Options:"
+        echo "  -E <glob>    Exclude files matching the glob (repeatable, quote the glob)."
         echo "  --no-ignore  Include files normally ignored by ripgrep/fd."
         echo "  --no-color   Disable colored search output."
         echo "  --sudo       Read the searched files as root."
@@ -723,19 +880,29 @@ frfile() {
     fi
 
     local use_sudo=0
-    local NO_IGNORE_OPT=""
-    local COLOR_OPT="--color=always"
-    local -a FD_TYPE_OPT
-    local -a FIND_TYPE_OPT
+    local search_dirs=0
+    local -a exclude_patterns=()
+    local -a no_ignore_opts=()
+    local -a color_opts=(--color=always)
+    local -a fd_type_opts=()
+    local -a find_type_opts=()
     local -a _tmp_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            -E)
+                if [[ -z "$2" ]]; then
+                    echo "Option -E requires a pattern" >&2
+                    return 1
+                fi
+                exclude_patterns+=("$2")
+                shift 2
+                ;;
             --no-ignore)
-                NO_IGNORE_OPT="--no-ignore"
+                no_ignore_opts=(--no-ignore)
                 shift
                 ;;
             --no-color)
-                COLOR_OPT="--color=never"
+                color_opts=(--color=never)
                 shift
                 ;;
             --sudo)
@@ -743,8 +910,9 @@ frfile() {
                 shift
                 ;;
             -d)
-                FD_TYPE_OPT=(-t d)
-                FIND_TYPE_OPT=(-type d)
+                search_dirs=1
+                fd_type_opts=(-t d)
+                find_type_opts=(-type d)
                 shift
                 ;;
             *)
@@ -756,9 +924,11 @@ frfile() {
     set -- "${_tmp_args[@]}"
 
     if [[ -z "$1" ]]; then
-        echo "Usage: frfile [options] <name-pattern> [directory]"
+        echo "Usage: frfile [options] <name-pattern> [path_or_glob ...]"
         return 1
     fi
+    local pattern="$1"
+    shift
 
     local -a run_as
     if ((use_sudo)); then
@@ -769,38 +939,50 @@ frfile() {
         run_as=(sudo)
     fi
 
-    local target_dir="."
-    if [[ -n "$2" ]]; then
-        if [[ ! -d "$2" ]]; then
-            echo "Directory '$2' not found" >&2
-            return 1
-        fi
-        target_dir="$2"
+    local -a targets
+    if (( $# )); then
+        _fsearch_resolve_targets "$@" || return 1
+        targets=("${reply[@]}")
+    else
+        targets=(".")
     fi
 
-    case "${_PAGER_PROG}" in
-        batcat)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | batcat --style=plain
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | batcat --style=plain
-            fi
-            ;;
-        bat)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | bat --style=plain
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | bat --style=plain
-            fi
-            ;;
-        *)
-            if command -v rg >/dev/null 2>&1; then
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | rg --hidden -i ${NO_IGNORE_OPT} ${COLOR_OPT} -- "$1" | less
-            else
-                [[ -n "${_FD_PROG}" ]] && "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "$1" ${FD_TYPE_OPT} ${NO_IGNORE_OPT} "$target_dir" 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less || "${run_as[@]}" find "$target_dir" -iname "*$1*" ${FIND_TYPE_OPT} 2>/dev/null | grep -i ${COLOR_OPT} -- "$1" | less
-            fi
-            ;;
+    local target
+    if (( ${#exclude_patterns} )); then
+        local -a filtered_targets
+        for target in "${targets[@]}"; do
+            _fsearch_is_excluded "$target" "${exclude_patterns[@]}" || filtered_targets+=("$target")
+        done
+        targets=("${filtered_targets[@]}")
+    fi
+
+    local pager="${_PAGER_PROG}"
+    local -a pager_opts=()
+    case "$pager" in
+        batcat|bat) pager_opts=(--style=plain) ;;
+        *) pager=less ;;
     esac
+
+    local -a filter_cmd
+    if command -v rg >/dev/null 2>&1; then
+        filter_cmd=(rg --hidden -i "${no_ignore_opts[@]}" "${color_opts[@]}" -- "$pattern")
+    else
+        filter_cmd=(grep -i "${color_opts[@]}" -- "$pattern")
+    fi
+
+    {
+        for target in "${targets[@]}"; do
+            if [[ -d "$target" ]]; then
+                if [[ -n "${_FD_PROG}" ]]; then
+                    "${run_as[@]}" "${_FD_PROG}" --hidden -L -i "${fd_type_opts[@]}" "${no_ignore_opts[@]}" -- "$pattern" "$target" 2>/dev/null
+                else
+                    "${run_as[@]}" find "$target" -iname "*$pattern*" "${find_type_opts[@]}" 2>/dev/null
+                fi
+            elif (( ! search_dirs )); then
+                printf '%s\n' "$target"
+            fi
+        done
+    } | _fsearch_exclude_lines "${exclude_patterns[@]}" | "${filter_cmd[@]}" | "$pager" "${pager_opts[@]}"
 }
 
 # Copy a file while showing rsync progress.
