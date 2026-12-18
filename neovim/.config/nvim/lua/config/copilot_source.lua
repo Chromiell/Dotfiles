@@ -14,6 +14,11 @@
 -- buffer in which the text after the cursor is moved to the next line, asks for
 -- completions at the (now) end of the line, and closes the copy again.
 --
+-- It uses the panel request (`textDocument/copilotPanelCompletion`) rather than
+-- the inline one: both cost one credit, but the panel samples 10 solutions and
+-- allows multi-line ones anywhere. Two single-line suggestions and one
+-- multi-line suggestion are picked from them.
+--
 -- If that comes back empty, it asks once more without the text after the cursor
 -- and cuts the answer where that text starts again.
 --
@@ -27,6 +32,7 @@
 ---@field cancel? fun() cancels the request in flight
 local M = {}
 
+local MAX_SINGLE_LINE = 2
 local MAX_ITEMS = 3
 local TIMEOUT_MS = 5000 -- requests normally take 0.3-1s, but occasionally hang
 local ATTEMPTS = 2
@@ -200,54 +206,105 @@ function M.cut_at(text, after)
     return (text:gsub("%s+$", ""))
 end
 
---- Convert the server's items to blink items. All columns are byte offsets.
+--- Turn one server item into the text to insert at the cursor.
+---@return { text: string, start: integer, rest?: string }? nil when it can't be inserted
+local function to_insertion(item, req, whole_line)
+    local col = #req.before
+    local text = item.insertText
+    local start = vim.str_byteindex(req.before, "utf-16", item.range.start.character, false)
+    local typed = req.before:sub(start + 1)
+
+    -- Insert only what is new, unless the server also changed the indentation
+    if vim.startswith(text, typed) then
+        text, start = text:sub(#typed + 1), col
+    end
+
+    if whole_line then
+        text = M.cut_at(text, req.after) or ""
+    else
+        text = M.trim_overlap(text, req.after)
+    end
+    if vim.trim(text) == "" then
+        return nil
+    end
+
+    local after = vim.trim(req.after)
+    if after == "" or not text:find("\n") then
+        return { text = text, start = start }
+    end
+
+    -- A multi-line answer in the middle of a line. When it writes the rest of the
+    -- line and goes on below it, insert the part before that text at the cursor
+    -- and the lines after it below the current line.
+    local index = start == col and text:find(after .. "\n", 1, true)
+    if index and not text:sub(1, index - 1):find("\n") then
+        local head = text:sub(1, index - 1)
+        if req.after:match("^%s") then
+            head = head:gsub("%s+$", "")
+        end
+        return { text = head, start = start, rest = text:sub(index + #after) }
+    end
+
+    -- Otherwise the rest of the line ends up after the last inserted line, which
+    -- only works for self-contained code such as a closure passed as argument
+    if has_unmatched_closer(text) then
+        return nil
+    end
+    return { text = text, start = start }
+end
+
+--- Convert the server's items to blink items: up to two single-line suggestions,
+--- then a multi-line one. All columns are byte offsets.
 ---@param items table[]
 ---@param req { row: integer, before: string, after: string, keyword: string, filetype: string }
 ---@param whole_line? boolean the items were requested without the text after the cursor
 function M.to_blink_items(items, req, whole_line)
-    local seen, result = {}, {}
-    local col = #req.before
-
+    local seen, single, multi = {}, {}, {}
     for _, item in ipairs(items) do
-        local text = item.insertText
-        local start = vim.str_byteindex(req.before, "utf-16", item.range.start.character, false)
-        local typed = req.before:sub(start + 1)
+        local insertion = to_insertion(item, req, whole_line)
+        local key = insertion and insertion.text .. "\0" .. (insertion.rest or "")
+        if insertion and not seen[key] then
+            seen[key] = true
+            insertion.command = item.command
+            local is_multi = insertion.rest or insertion.text:find("\n")
+            table.insert(is_multi and multi or single, insertion)
+        end
+    end
 
-        -- Insert only what is new, unless the server also changed the indentation
-        if vim.startswith(text, typed) then
-            text, start = text:sub(#typed + 1), col
-        end
-        if whole_line then
-            text = M.cut_at(text, req.after) or ""
-        else
-            text = M.trim_overlap(text, req.after)
-        end
+    -- Fill the slots the other kind leaves empty
+    local picked = vim.list_slice(single, 1, math.max(MAX_SINGLE_LINE, MAX_ITEMS - #multi))
+    vim.list_extend(picked, vim.list_slice(multi, 1, MAX_ITEMS - #picked))
 
-        if vim.trim(text) ~= "" and not seen[text] and #result < MAX_ITEMS then
-            seen[text] = true
-            local lines = vim.split(vim.trim(text), "\n", { plain = true })
-            table.insert(result, {
-                label = lines[1] .. (#lines > 1 and " ⏎" or ""),
-                -- Start with the word being typed, or blink would filter the item out
-                filterText = req.keyword .. text,
-                sortText = tostring(#result),
-                kind = vim.lsp.protocol.CompletionItemKind.Event,
-                insertTextFormat = vim.lsp.protocol.InsertTextFormat.PlainText,
-                cursor_column = col,
-                textEdit = {
-                    newText = text,
-                    range = {
-                        start = { line = req.row, character = start },
-                        ["end"] = { line = req.row, character = col },
-                    },
+    local col = #req.before
+    local eol = { line = req.row, character = col + #req.after }
+    local line_end = { start = eol, ["end"] = eol }
+    local result = {}
+    for i, insertion in ipairs(picked) do
+        local text, rest = insertion.text, insertion.rest
+        local shown = rest and text .. req.after .. rest or text
+        local lines = vim.split(vim.trim(shown), "\n", { plain = true })
+        result[i] = {
+            label = lines[1] .. (#lines > 1 and " ⏎" or ""),
+            -- Start with the word being typed, or blink would filter the item out
+            filterText = req.keyword .. shown,
+            sortText = tostring(i),
+            kind = vim.lsp.protocol.CompletionItemKind.Event,
+            insertTextFormat = vim.lsp.protocol.InsertTextFormat.PlainText,
+            cursor_column = col,
+            textEdit = {
+                newText = text,
+                range = {
+                    start = { line = req.row, character = insertion.start },
+                    ["end"] = { line = req.row, character = col },
                 },
-                documentation = {
-                    kind = "markdown",
-                    value = ("```%s\n%s\n```"):format(req.filetype, text),
-                },
-                data = { command = item.command },
-            })
-        end
+            },
+            additionalTextEdits = rest and { { newText = rest, range = line_end } } or nil,
+            documentation = {
+                kind = "markdown",
+                value = ("```%s\n%s\n```"):format(req.filetype, shown),
+            },
+            data = { command = insertion.command },
+        }
     end
     return result
 end
@@ -286,7 +343,6 @@ local function request(keyword, callback)
 
     local name = vim.api.nvim_buf_get_name(buf)
     local uri = vim.uri_from_fname(name ~= "" and name or vim.fn.getcwd() .. "/untitled")
-    local tab_size, insert_spaces = vim.fn.shiftwidth(), vim.bo[buf].expandtab
     local done = false
     local cancel_current = function() end
 
@@ -329,11 +385,9 @@ local function request(keyword, callback)
             end
         end
 
-        local _, id = client:request("textDocument/inlineCompletion", {
+        local _, id = client:request("textDocument/copilotPanelCompletion", {
             textDocument = { uri = uri, version = version },
             position = { line = row, character = vim.str_utfindex(req.before, "utf-16") },
-            context = { triggerKind = 1 }, -- Invoked: one request for 3 candidates
-            formattingOptions = { tabSize = tab_size, insertSpaces = insert_spaces },
         }, function(err, result)
             if not settle() then
                 return
