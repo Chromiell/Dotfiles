@@ -7,11 +7,13 @@ titles with a **free** model — while keeping API keys out of this public repos
 
 It also ships the [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)
 plugin, which turns OpenCode into an **orchestrator plus a team of specialist
-subagents** running on the OpenCode Go subscription, and the
+subagents** running on the OpenCode Go subscription, the
 [opencode-tps-meter](https://github.com/ChiR24/opencode-tps-meter) plugin, which adds a
 live tokens-per-second meter to the TUI ([section 6](#-6-live-throughput-meter-opencode-tps-meter)),
 and the standalone [opencode-session-usage](https://github.com/Chromiell/opencode-session-usage)
-sidebar plugin ([section 10](#-10-usage-sidebar)).
+sidebar plugin ([section 10](#-10-usage-sidebar)). The tracked `academic-research` skill
+and `/research` / `/paper` commands build source-backed papers in plain Markdown
+([section 11](#-11-academic-research-workspace)).
 
 ---
 
@@ -40,6 +42,7 @@ sidebar plugin ([section 10](#-10-usage-sidebar)).
 - [Related Modules](#-related-modules)
 - [9. Editor Schema Warnings (Neovim)](#-9-editor-schema-warnings-neovim)
 - [10. Usage Sidebar](#-10-usage-sidebar)
+- [11. Academic Research Workspace](#-11-academic-research-workspace)
 
 ---
 
@@ -132,7 +135,8 @@ installed once per machine as described above.
 │   ├── server.mjs            #   token-verified bridge / headless fallback
 │   ├── tools.json            #   tool schemas mirrored from PhotoCraft (review only)
 │   └── smoke.mjs             #   headless smoke test (manual, after AppImage upgrades)
-├── skills/                   # Tracked: custom skills + local oh-my-opencode-slim skill
+├── commands/                 # Tracked: custom slash commands (/research, /paper)
+├── skills/                   # Tracked: custom skills (academic-research, desktop-use, playwright-cli, oh-my-opencode-slim)
 └── service.json              # Local service password (git-ignored)
 ```
 
@@ -771,3 +775,58 @@ Go meters require an **OpenCode Console account connected through OAuth** (not j
 service-account API key), because the usage endpoint resolves the workspace from the
 OAuth credential's `metadata.orgID`. See the project README for the full setup,
 troubleshooting, cost and ToS notes.
+
+---
+
+## 🎓 11. Academic Research Workspace
+
+A lightweight, plugin-free research workflow lives in `skills/academic-research/` with
+two global commands in `commands/`. It turns a topic into a plain-Markdown workspace in
+the active project — no database, embeddings, or background service — and keeps
+references, notes, and citations verifiable.
+
+| Command | What it does |
+| :--- | :--- |
+| `/research <topic>` | Creates or continues `research/<slug>/` and fills `brief.md`, `sources.md`, `references.bib`, `notes.md`, and `outline.md`. Stops before drafting unless asked. |
+| `/paper <topic>` | Runs the full workflow and writes `paper.md` in Pandoc Markdown with `[@key]` citations, then runs the citation audit. |
+
+Both accept an optional depth word (`quick`, `standard`, `deep`) and an optional
+leading workspace path; the default depth is `standard`. The `academic-research` skill
+is also discoverable without commands when you ask to research a topic, build a
+bibliography, or write a cited paper.
+
+Workspace layout:
+
+```text
+research/<slug>/
+├── brief.md           # question, scope, audience, depth, assumptions, status
+├── sources.md         # annotated sources; each ## @key heading defines a citation key
+├── references.bib     # BibTeX entries matching the same keys
+├── notes.md           # claim-to-evidence notes citing [@key]
+├── outline.md         # section plan mapped to source keys
+└── paper.md           # Pandoc Markdown draft with [@key] citations
+```
+
+Starters live in `skills/academic-research/templates/`; the skill's
+`references/workspace-format.md` documents the exact formats, and
+`references/source-quality.md` covers source vetting and search angles.
+
+The stdlib-only audit script checks that every source key exists in `sources.md` and
+`references.bib`, required BibTeX fields and placeholders, unresolved citations across
+the workspace, and uncited bibliography entries:
+
+```bash
+python3 ~/.config/opencode/skills/academic-research/scripts/check-citations.py research/<slug>
+```
+
+Render the paper with Pandoc (generates the reference list from `references.bib`):
+
+```bash
+cd research/<slug>
+pandoc paper.md --citeproc -o paper.pdf
+```
+
+Files are plain Markdown/BibTeX, so workspaces can be versioned with Git, edited by
+hand, or opened in any editor; the workflow needs no install step beyond stowing this
+module. OpenCode discovers the tracked skill and commands automatically and reloads
+them on save.
