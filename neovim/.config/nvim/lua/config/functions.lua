@@ -225,8 +225,9 @@ function M.diff_two_buffers()
                 end
 
                 actions.close(prompt_bufnr)
-                vim.cmd("tabnew")
-                vim.cmd("buffer " .. selections[1].bufnr)
+                -- Open the first buffer directly in a new tab so no unnamed
+                -- empty buffer is left behind (as `tabnew` + `:buffer` would).
+                vim.cmd("tab sbuffer " .. selections[1].bufnr)
                 vim.cmd("diffthis")
                 vim.cmd("vsplit")
                 vim.cmd("buffer " .. selections[2].bufnr)
