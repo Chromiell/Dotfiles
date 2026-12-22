@@ -170,3 +170,12 @@ Inline suggestions come from GitHub Copilot (the free plan is enough). They are 
 - **Manual only:** nothing is requested while typing, because every request uses the free monthly allowance. One `<M-a>` is one request, or two when the first one comes back empty or hangs for 5 seconds.
 - **Setup:** Mason installs `copilot-language-server` (it needs `nodejs`, installed in section 5). Run `:CopilotSignIn` once per machine; the session is stored in `~/.config/github-copilot`.
 - **Why no Copilot plugin:** the language server refuses any position followed by more than closing punctuation, and it returns empty completions when the real buffer is open in it. Plugins such as `copilot.lua` therefore only work at the end of a line. The source sends a temporary copy of the buffer instead, with the text after the cursor moved to the next line. For the same reason the regular `copilot` LSP server is disabled.
+
+---
+
+## 🧩 11. Tree-sitter Vim compatibility
+
+nvim-treesitter's `main` branch moved to the rewritten tree-sitter-vim grammar (Dec 2026), which renamed or replaced node types that third-party Vim queries still reference. Two local overrides keep Vim script buffers working until those plugins update:
+
+- `queries/vim/rainbow-vim.scm` replaces rainbow-delimiters' stale `vim/rainbow-delimiters.scm` query (the old `dictionnary` node and removed unary/binary/ternary wrapper patterns) and is selected via `vim = "rainbow-vim"` in `lua/plugins/rainbow.lua`.
+- `lua/plugins/matchup.lua` overrides vim-matchup's `vim` `matchup` query with `vim.treesitter.query.set()`, mapping `return_statement`, `elseif_statement`, `else_statement`, `break_statement` and `continue_statement` to the new `(command name: (command_name))` and `*_clause` nodes.

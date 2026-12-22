@@ -1,9 +1,54 @@
+-- The bundled `after/queries/vim/matchup.scm` still targets the pre-rewrite
+-- tree-sitter-vim grammar (`return_statement`, `elseif_statement`, ...), so it
+-- fails to compile against the current parser whenever a Vim script buffer is
+-- matched. Override it with the equivalent query for the rewritten grammar,
+-- where return/break/continue are `(command name: (command_name))` nodes and
+-- else/elseif live in `*_clause` nodes.
+local vim_matchup_query = [[
+(function_definition
+  "function" @open.function
+  "endfunction" @close.function) @scope.function
+
+((command
+  name: (command_name) @mid.function.1)
+  (#any-of? @mid.function.1 "retu" "retur" "return"))
+
+(if_statement
+  "if" @open.if
+  "endif" @close.if) @scope.if
+
+(elseif_clause
+  "elseif" @mid.if.1)
+
+(else_clause
+  "else" @mid.if.2)
+
+(for_loop
+  "for" @open.loop
+  "endfor" @close.loop) @scope.loop
+
+(while_loop
+  "while" @open.loop
+  "endwhile" @close.loop) @scope.loop
+
+((command
+  name: (command_name) @mid.loop.1)
+  (#any-of? @mid.loop.1 "con" "cont" "conti" "contin" "continu" "continue"))
+
+((command
+  name: (command_name) @mid.loop.2)
+  (#any-of? @mid.loop.2 "brea" "break"))
+]]
+
 -- Uses treesitter to provide % matching for html tags, etc.
 return {
     {
         "andymass/vim-matchup",
         event = "BufReadPost",
         init = function()
+            -- Takes precedence over runtime query files, including the stale
+            -- Vim query bundled with vim-matchup.
+            vim.treesitter.query.set("vim", "matchup", vim_matchup_query)
             -- Disable off-screen match display. By default matchup replaces the
             -- window statusline (lualine) with the off-screen match, which
             -- briefly overrides the bottom bar and draws over the last row.
