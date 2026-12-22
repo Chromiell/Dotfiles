@@ -5,7 +5,7 @@
   "showTotalTokens": true,
   "showElapsed": true,
   "enableColorCoding": true,
-  "showCacheHit": true,
+  "showCacheHit": false,
   "slowTpsThreshold": 25,
   "fastTpsThreshold": 100,
   "rollingWindowMs": 1500,
