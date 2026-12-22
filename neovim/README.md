@@ -173,7 +173,7 @@ Inline suggestions come from GitHub Copilot (the free plan is enough). They are 
 
 ---
 
-## 🧩 11. Tree-sitter Vim compatibility
+## 🩹 11. Tree-sitter Vim compatibility
 
 nvim-treesitter's `main` branch moved to the rewritten tree-sitter-vim grammar (Dec 2026), which renamed or replaced node types that third-party Vim queries still reference. Two local overrides keep Vim script buffers working until those plugins update:
 
