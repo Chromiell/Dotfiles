@@ -230,12 +230,19 @@ compress() {
         use_pv=1
     fi
 
-    # Apparent size of the sources, so pv can show a percentage and an ETA.
-    # tar adds headers and padding, so pv may stay at 100% for the last bytes.
+    # Size of the stream pv will see, so it can show a percentage and an ETA.
+    # tar adds headers and padding, so its formats ask tar itself: GNU tar skips
+    # reading file contents when the archive is /dev/null, which keeps it fast.
     local total=0
     local -a pv_opts stream_cmd
     if ((use_pv)); then
-        total=$("${run_as[@]}" du -scb -- "$@" 2>/dev/null | tail -n1 | cut -f1)
+        case "$archive" in
+            *.tar | *.tar.gz | *.tgz | *.tar.bz2 | *.tbz2 | *.tar.xz)
+                total=$("${run_as[@]}" env LC_ALL=C tar cf /dev/null --totals "$@" 2>&1 |
+                    sed -n 's/^Total bytes written: \([0-9]*\).*/\1/p')
+                ;;
+            *) total=$("${run_as[@]}" du -scb -- "$@" 2>/dev/null | tail -n1 | cut -f1) ;;
+        esac
         total=${total:-0}
         if ((total > 0)); then
             pv_opts=(-s "$total")
