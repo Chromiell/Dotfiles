@@ -28,6 +28,7 @@ A clean, modern Tmux setup featuring the **Catppuccin Mocha** theme, transparent
 - **Rich Status Modules:** Displays user/host, CPU utilization, Memory usage, Session name, Uptime, and Battery level.
 - **True Color Support:** Configured for RGB, underline styles, and strikethroughs (optimized for modern terminal emulators like Alacritty or Kitty).
 - **Focus Events:** `set -g focus-events on` requests focus in/out reporting from the terminal and forwards it to panes, so Vim/Neovim receive `FocusGained`/`FocusLost` (e.g. the `FocusGained` statusline/git-cache refresh in `vim/.vimrc`) on terminal or pane focus changes. Attached clients must detach and reattach after changing this option.
+- **WSL Interop Refresh:** `set -ag update-environment "WSL_INTEROP"` copies the current WSL interop socket path from an attaching client into the session environment, so panes started after a WSL restart do not inherit a stale socket (which breaks Windows binaries such as Neovim's `gx` browser opener inside Distrobox).
 
 ---
 

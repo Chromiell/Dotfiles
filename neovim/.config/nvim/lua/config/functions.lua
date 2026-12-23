@@ -1305,6 +1305,59 @@ do
             return "\\\\wsl.localhost\\" .. distro .. "\\" .. (p:sub(2):gsub("/", "\\"))
         end
 
+        --- WSL's interop binfmt handler connects to the Unix socket named by
+        --- `$WSL_INTEROP`. A long-lived tmux server keeps the value from the
+        --- WSL session that started it; after a WSL restart that socket no
+        --- longer exists, Distrobox forwards the stale value into the container,
+        --- and Windows binaries fail with `UtilConnectUnix: connect failed` and
+        --- exit 1. Keep the inherited socket when it is live, otherwise fall
+        --- back to a live socket currently exposed under `/run/WSL`, preferring
+        --- WSL's main `2_interop` socket.
+        local function interop_socket()
+            local function is_socket(path)
+                local stat = vim.uv.fs_stat(path)
+                return stat ~= nil and stat.type == "socket"
+            end
+
+            local current = vim.env.WSL_INTEROP
+            if current and is_socket(current) then
+                return current
+            end
+
+            local candidates = {}
+            local scan = vim.uv.fs_scandir("/run/WSL")
+            while scan do
+                local name, kind = vim.uv.fs_scandir_next(scan)
+                if not name then
+                    break
+                end
+                if kind == "socket" or kind == "link" then
+                    candidates[#candidates + 1] = "/run/WSL/" .. name
+                end
+            end
+            table.sort(candidates, function(a, b)
+                local function rank(path)
+                    if path:match("/2_interop$") then
+                        return 0
+                    elseif path:match("/1_interop$") then
+                        return 1
+                    end
+                    return 2
+                end
+                local rank_a, rank_b = rank(a), rank(b)
+                if rank_a ~= rank_b then
+                    return rank_a < rank_b
+                end
+                return a < b
+            end)
+            for _, path in ipairs(candidates) do
+                if is_socket(path) then
+                    return path
+                end
+            end
+            return current
+        end
+
         local stock_open = vim.ui.open
         ---@param path string
         ---@param opt? vim.SystemOpenOpts
@@ -1322,7 +1375,17 @@ do
             local is_uri = path:match("^%w+:")
             local arg = is_uri and path or windows_path(path)
 
-            local ok, out = pcall(vim.system, { rundll32, "url.dll,FileProtocolHandler", arg }, { detach = true })
+            local job_opt = { detach = true }
+            local interop = interop_socket()
+            if interop then
+                job_opt.env = { WSL_INTEROP = interop }
+            end
+
+            local ok, out = pcall(
+                vim.system,
+                { rundll32, "url.dll,FileProtocolHandler", arg },
+                job_opt
+            )
             if not ok then
                 return nil, out ---@cast out string
             end
