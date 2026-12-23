@@ -1381,11 +1381,7 @@ do
                 job_opt.env = { WSL_INTEROP = interop }
             end
 
-            local ok, out = pcall(
-                vim.system,
-                { rundll32, "url.dll,FileProtocolHandler", arg },
-                job_opt
-            )
+            local ok, out = pcall(vim.system, { rundll32, "url.dll,FileProtocolHandler", arg }, job_opt)
             if not ok then
                 return nil, out ---@cast out string
             end
